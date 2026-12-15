@@ -1,0 +1,191 @@
+"""Preferences dialog."""
+
+from __future__ import annotations
+
+from gi.repository import Adw, Gtk
+
+from .. import __version__
+from ..config import THEMES, available_locales, data_dir
+from .edit_dialog import _browse_file, _browse_folder
+from .widgets import label, open_folder, open_uri
+
+
+class PreferencesDialog(Adw.PreferencesDialog):
+    def __init__(self, app) -> None:
+        super().__init__()
+        self.app = app
+        self.set_title("设置")
+        self.set_content_width(620)
+        self.set_content_height(700)
+        self.connect("closed", self._on_closed)
+
+        page = Adw.PreferencesPage()
+
+        # ---- Interface ---------------------------------------------------
+        ui_group = Adw.PreferencesGroup(title="界面")
+        try:
+            columns = int(app.settings.get("grid_columns") or 5)
+        except (TypeError, ValueError):
+            columns = 5
+        columns = max(2, min(10, columns))
+        adjustment = Gtk.Adjustment(
+            value=columns,
+            lower=2,
+            upper=10,
+            step_increment=1,
+            page_increment=1,
+        )
+        self._columns_row = Adw.SpinRow.new(adjustment, 1, 0)
+        self._columns_row.set_title("每行游戏列数")
+        self._columns_row.set_subtitle("游戏库网格固定显示的列数（2–10），不再随游戏数量变化")
+        ui_group.add(self._columns_row)
+
+        self._theme_keys = [key for key, _name in THEMES]
+        current_theme = str(app.settings.get("theme") or "system")
+        try:
+            theme_index = self._theme_keys.index(current_theme)
+        except ValueError:
+            theme_index = 0
+        self._theme_row = Adw.ComboRow()
+        self._theme_row.set_title("外观主题")
+        self._theme_row.set_subtitle("选择亮色或暗色界面；「跟随系统」随桌面设置切换")
+        self._theme_row.set_model(Gtk.StringList.new([name for _key, name in THEMES]))
+        self._theme_row.set_selected(theme_index)
+        self._theme_row.connect("notify::selected", self._on_theme_selected)
+        ui_group.add(self._theme_row)
+        page.add(ui_group)
+
+        # ---- Wine --------------------------------------------------------
+        wine_group = Adw.PreferencesGroup(title="Wine")
+        wine_group.set_description("启动游戏时使用的默认 Wine 配置")
+
+        self._wine_row = Adw.EntryRow()
+        self._wine_row.set_title("Wine 可执行文件")
+        self._wine_row.set_text(str(app.settings.get("wine_binary") or "wine"))
+        browse = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        browse.set_tooltip_text("选择可执行文件")
+        browse.add_css_class("flat")
+        browse.set_valign(Gtk.Align.CENTER)
+        browse.connect("clicked", lambda _b: _browse_file(app, "选择 Wine 可执行文件", self._wine_row.set_text))
+        self._wine_row.add_suffix(browse)
+        wine_group.add(self._wine_row)
+
+        self._prefix_row = Adw.EntryRow()
+        self._prefix_row.set_title("默认 WINEPREFIX")
+        self._prefix_row.set_text(str(app.settings.get("default_prefix") or ""))
+        browse_prefix = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        browse_prefix.set_tooltip_text("选择文件夹")
+        browse_prefix.add_css_class("flat")
+        browse_prefix.set_valign(Gtk.Align.CENTER)
+        browse_prefix.connect(
+            "clicked", lambda _b: _browse_folder(app, "选择默认 Wine 前缀", self._prefix_row.set_text)
+        )
+        self._prefix_row.add_suffix(browse_prefix)
+        wine_group.add(self._prefix_row)
+
+        self._debug_row = Adw.EntryRow()
+        self._debug_row.set_title("WINEDEBUG")
+        self._debug_row.set_text(str(app.settings.get("wine_debug") or ""))
+        self._debug_row.set_tooltip_text("留空则不设置，-all 可关闭 Wine 调试输出")
+        wine_group.add(self._debug_row)
+
+        self._locale_row = Adw.EntryRow()
+        self._locale_row.set_title("默认语言环境")
+        self._locale_row.set_text(str(app.settings.get("default_locale") or ""))
+        wine_group.add(self._locale_row)
+
+        locales = [loc for loc in available_locales() if loc.startswith(("ja", "zh", "en"))]
+        hint = "系统已安装的语言环境：" + ("、".join(locales) if locales else "无")
+        if not any(loc.lower().startswith("ja") for loc in available_locales()):
+            hint += "。建议执行 sudo locale-gen ja_JP.UTF-8 后重启，日文游戏显示更稳定。"
+        loc_hint = label(hint, "tiny", "faint", wrap=True)
+        loc_hint.set_margin_start(12)
+        loc_hint.set_margin_top(4)
+        wine_group.add(loc_hint)
+        page.add(wine_group)
+
+        # ---- Metadata ----------------------------------------------------
+        meta_group = Adw.PreferencesGroup(title="VNDB 资料")
+        self._shots_row = Adw.SwitchRow()
+        self._shots_row.set_title("显示游戏截图")
+        self._shots_row.set_subtitle("在游戏详情页展示 VNDB 上的画面预览")
+        self._shots_row.set_active(bool(app.settings.get("show_screenshots")))
+        meta_group.add(self._shots_row)
+
+        self._suggestive_row = Adw.SwitchRow()
+        self._suggestive_row.set_title("允许可能含敏感内容的截图")
+        self._suggestive_row.set_subtitle("关闭时会过滤掉 VNDB 标记为较露骨的截图")
+        self._suggestive_row.set_active(bool(app.settings.get("allow_suggestive")))
+        meta_group.add(self._suggestive_row)
+
+        self._token_row = Adw.PasswordEntryRow()
+        self._token_row.set_title("VNDB API Token（可选）")
+        self._token_row.set_text(str(app.settings.get("vndb_token") or ""))
+        meta_group.add(self._token_row)
+        page.add(meta_group)
+
+        # ---- Data --------------------------------------------------------
+        data_group = Adw.PreferencesGroup(title="数据")
+        data_row = Adw.ActionRow()
+        data_row.set_title("数据目录")
+        data_row.set_subtitle(str(data_dir()))
+        data_row.set_subtitle_selectable(True)
+        open_button = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        open_button.set_tooltip_text("打开数据目录")
+        open_button.add_css_class("flat")
+        open_button.set_valign(Gtk.Align.CENTER)
+        open_button.connect("clicked", lambda _b: open_folder(str(data_dir())))
+        data_row.add_suffix(open_button)
+        data_row.set_activatable_widget(open_button)
+        data_group.add(data_row)
+        page.add(data_group)
+
+        # ---- About -------------------------------------------------------
+        about_group = Adw.PreferencesGroup(title="关于")
+        about_row = Adw.ActionRow()
+        about_row.set_title("GalManager")
+        about_row.set_subtitle(f"版本 {__version__} · 本地 galgame 管理器（Wine）")
+        about_group.add(about_row)
+        vndb_row = Adw.ActionRow()
+        vndb_row.set_title("游戏资料来自 VNDB")
+        vndb_row.set_subtitle("https://vndb.org · 数据遵循 VNDB 使用条款")
+        open_vndb = Gtk.Button.new_from_icon_name("go-next-symbolic")
+        open_vndb.set_tooltip_text("打开 VNDB")
+        open_vndb.add_css_class("flat")
+        open_vndb.set_valign(Gtk.Align.CENTER)
+        open_vndb.connect("clicked", lambda _b: open_uri("https://vndb.org"))
+        vndb_row.add_suffix(open_vndb)
+        vndb_row.set_activatable_widget(open_vndb)
+        about_group.add(vndb_row)
+        page.add(about_group)
+
+        self.add(page)
+
+    def _on_theme_selected(self, row: Adw.ComboRow, _param) -> None:
+        index = row.get_selected()
+        if 0 <= index < len(self._theme_keys):
+            # Preview immediately while the dialog is open.
+            self.app.apply_theme(self._theme_keys[index])
+
+    def _on_closed(self, *_args) -> None:
+        settings = self.app.settings
+        before = settings.as_dict()
+        theme_index = self._theme_row.get_selected()
+        theme = self._theme_keys[theme_index] if 0 <= theme_index < len(self._theme_keys) else "system"
+        settings.update(
+            {
+                "theme": theme,
+                "grid_columns": int(round(self._columns_row.get_value())),
+                "wine_binary": self._wine_row.get_text().strip() or "wine",
+                "default_prefix": self._prefix_row.get_text().strip(),
+                "wine_debug": self._debug_row.get_text().strip(),
+                "default_locale": self._locale_row.get_text().strip(),
+                "show_screenshots": bool(self._shots_row.get_active()),
+                "allow_suggestive": bool(self._suggestive_row.get_active()),
+                "vndb_token": self._token_row.get_text().strip(),
+            }
+        )
+        if before.get("vndb_token") != settings.get("vndb_token"):
+            self.app.client.token = str(settings.get("vndb_token") or "")
+        self.app.apply_theme(theme)
+        self.app.window.on_settings_changed()

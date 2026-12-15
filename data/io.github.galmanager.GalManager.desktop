@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=GalManager
+GenericName=Galgame Manager
+GenericName[zh_CN]=Galgame 管理器
+Comment=Manage local galgames running through Wine
+Comment[zh_CN]=管理本地 Wine 运行的 galgame：启动、计时与 VNDB 资料匹配
+Exec=galmanager %f
+Icon=io.github.galmanager.GalManager
+Terminal=false
+Type=Application
+Categories=Game;
+Keywords=galgame;visual novel;wine;vndb;
+StartupNotify=true
+MimeType=application/x-ms-dos-executable;

@@ -1,0 +1,388 @@
+"""Tests for the non-GUI parts: name clean-up, matching, storage, launching.
+
+Run with:  python3 -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import stat
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from galmanager import matcher, scanner, service  # noqa: E402
+from galmanager.config import Settings  # noqa: E402
+from galmanager.db import Library  # noqa: E402
+from galmanager.launcher import Launcher  # noqa: E402
+from galmanager.models import Game, format_duration, split_playtime  # noqa: E402
+
+
+VN = {
+    "id": "v1",
+    "title": "Nagaruboshi -a wish star-",
+    "alttitle": "流る星 -a wish star-",
+    "titles": [{"lang": "ja", "title": "流る星 -a wish star-", "latin": None},
+               {"lang": "zh-Hans", "title": "流转星 -a wish star-", "latin": None}],
+    "aliases": ["Nagaruboshi"],
+    "released": "2021-06-25",
+    "rating": 80.1,
+    "votecount": 120,
+    "image": {"url": "https://t.vndb.org/cv/00/00000.jpg", "sexual": 0},
+    "developers": [{"id": "p1", "name": "Nukuri", "original": "ぬくり"}],
+}
+
+VN_FANDISK = {
+    "id": "v2",
+    "title": "Nagaruboshi Fandisk.",
+    "alttitle": "流る星 ふぁんでぃすく。",
+    "titles": [],
+    "aliases": [],
+    "released": "2022-01-01",
+    "rating": 70.0,
+    "votecount": 5000,
+    "image": {"url": "", "sexual": 0},
+}
+
+
+class ScannerTests(unittest.TestCase):
+    def test_strips_packaging_noise(self):
+        self.assertEqual(
+            scanner.strip_noise("[Azarashi Soft] アマカノ3 甜蜜女友3 汉化硬盘版 [无码] [月ノ森汉化组]"),
+            "アマカノ3 甜蜜女友3",
+        )
+
+    def test_keeps_hyphenated_titles(self):
+        cleaned = scanner.strip_noise("9-nine-九次九日九重色")
+        self.assertIn("9-nine", cleaned)
+        self.assertIn("九次九日九重色", cleaned)
+
+    def test_removes_versions_and_trial(self):
+        self.assertEqual(scanner.strip_noise("NUKITASHI - Trial v1.02 [Win]"), "NUKITASHI")
+
+    def test_splits_mixed_scripts(self):
+        spins = scanner._split_scripts("アマカノ3 甜蜜女友3")
+        self.assertIn("アマカノ3", spins)
+        self.assertIn("甜蜜女友3", spins)
+
+    def test_splits_single_mixed_token(self):
+        spins = scanner._split_scripts("9-nine-九次九日九重色")
+        self.assertIn("9-nine", spins)
+
+    def test_bracket_original_title_is_a_clue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "天使☆纷扰 RE-BOOT!（天使☆騒々 RE-BOOT！）"
+            folder.mkdir()
+            exe = folder / "tenshi.exe"
+            exe.write_bytes(b"MZ")
+            result = scanner.scan(str(exe))
+            queries = result.query_list
+            self.assertTrue(any("騒々" in q for q in queries), queries)
+            self.assertIn("天使", " ".join(queries))
+
+    def test_readme_title_is_mined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Some Folder"
+            folder.mkdir()
+            exe = folder / "game.exe"
+            exe.write_bytes(b"MZ")
+            (folder / "readme.txt").write_text(
+                "このゲームについて\nタイトル：星空鉄道とシロの旅\n", encoding="cp932"
+            )
+            result = scanner.scan(str(exe))
+            self.assertIn("星空鉄道とシロの旅", result.readme_titles)
+            self.assertTrue(result.candidates)
+
+    def test_engine_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Game"
+            folder.mkdir()
+            (folder / "data.xp3").write_bytes(b"")
+            self.assertIn("KiriKiri", scanner.detect_engine(folder))
+
+
+class MatcherTests(unittest.TestCase):
+    def test_normalize_accents_and_punctuation(self):
+        self.assertEqual(matcher.normalize("Café Stella"), "cafestella")
+        self.assertEqual(matcher.normalize("さくらの雲＊スカアレットの恋"), "さくらの雲すかあれっとの恋")
+        self.assertEqual(matcher.normalize("サクラノ詩"), matcher.normalize("さくらの詩"))
+
+    def test_exact_match_beats_fandisk(self):
+        candidates = matcher.rank(
+            ["Nagaruboshi"], [VN_FANDISK, VN], {"v1": "Nagaruboshi", "v2": "Nagaruboshi"}
+        )
+        self.assertEqual(candidates[0].vn["id"], "v1")
+        self.assertGreater(candidates[0].score, candidates[1].score)
+
+    def test_matches_chinese_title(self):
+        candidates = matcher.rank(["流转星"], [VN, VN_FANDISK])
+        self.assertEqual(candidates[0].vn["id"], "v1")
+        self.assertEqual(candidates[0].matched_field, "标题")
+
+    def test_is_confident_requires_gap(self):
+        a = matcher.Candidate(vn=VN, score=0.95)
+        b = matcher.Candidate(vn=VN_FANDISK, score=0.94)
+        self.assertFalse(matcher.is_confident([a, b]))
+        self.assertTrue(matcher.is_confident([a]))
+
+
+class MetaTests(unittest.TestCase):
+    def test_preferred_title_prefers_chinese(self):
+        self.assertEqual(service.preferred_title(VN), "流转星 -a wish star-")
+
+    def test_preferred_title_falls_back_to_original(self):
+        meta = dict(VN, titles=[{"lang": "ja", "title": "流る星"}], alttitle="流る星", title="Nagaruboshi")
+        self.assertEqual(service.preferred_title(meta), "流る星")
+
+    def test_secondary_title(self):
+        self.assertEqual(service.secondary_title(VN), "Nagaruboshi -a wish star-")
+
+    def test_format_duration(self):
+        self.assertEqual(format_duration(0), "未游玩")
+        self.assertEqual(format_duration(90), "1 分钟")
+        self.assertEqual(format_duration(3660), "1 小时 1 分")
+
+    def test_split_playtime(self):
+        self.assertEqual(split_playtime(0), (0, 0, 0))
+        self.assertEqual(split_playtime(3661), (1, 1, 1))
+        self.assertEqual(split_playtime(-5), (0, 0, 0))
+
+
+class LibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.lib = Library(Path(self.tmp.name) / "test.db")
+
+    def tearDown(self):
+        self.lib.close()
+        self.tmp.cleanup()
+
+    def test_add_and_fetch(self):
+        gid = self.lib.add_game(Game(title="Test", exe_path="/tmp/a.exe"))
+        game = self.lib.get_game(gid)
+        self.assertIsNotNone(game)
+        self.assertEqual(game.title, "Test")
+        self.assertIsNotNone(self.lib.find_by_exe("/tmp/a.exe"))
+        self.assertEqual(len(self.lib.list_games()), 1)
+
+    def test_completed_flag(self):
+        gid = self.lib.add_game(Game(title="Done", exe_path="/tmp/done.exe"))
+        self.assertEqual(self.lib.get_game(gid).completed, 0)
+        self.lib.update_game(gid, completed=True, completed_at=1700000000)
+        game = self.lib.get_game(gid)
+        self.assertEqual(game.completed, 1)
+        self.assertEqual(game.completed_at, 1700000000)
+        self.assertEqual(self.lib.overall_stats()["completed"], 1)
+        self.lib.update_game(gid, completed=0, completed_at=0)
+        self.assertEqual(self.lib.get_game(gid).completed, 0)
+        self.assertEqual(self.lib.overall_stats()["completed"], 0)
+
+    def test_edit_playtime_without_sessions(self):
+        gid = self.lib.add_game(Game(title="Retro", exe_path="/tmp/retro.exe"))
+        self.lib.set_playtime(gid, 7200)
+        game = self.lib.list_games()[0]
+        self.assertEqual(game.played_seconds, 7200)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], 7200)
+        self.assertEqual(self.lib.game_stats(gid)["sessions"], 0)
+        stats = self.lib.overall_stats()
+        self.assertEqual(stats["seconds"], 7200)
+        self.assertEqual(stats["sessions"], 0)
+
+    def test_edit_playtime_and_future_sessions(self):
+        gid = self.lib.add_game(Game(title="Long", exe_path="/tmp/long.exe"))
+        sid = self.lib.start_session(gid)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?",
+                (int(time.time()) - 120, sid),
+            )
+            self.lib._db.commit()
+        self.lib.end_session(sid, 0)
+        tracked = self.lib.game_stats(gid)["seconds"]
+        self.assertGreaterEqual(tracked, 119)
+
+        # Set an explicit total that includes past play before using GalManager.
+        self.lib.set_playtime(gid, 36000)
+        self.assertEqual(self.lib.list_games()[0].played_seconds, 36000)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], 36000)
+        self.assertEqual(self.lib.game_stats(gid)["sessions"], 1)
+        self.assertEqual(self.lib.overall_stats()["seconds"], 36000)
+
+        # Future tracked sessions add on top of the edited total.
+        sid2 = self.lib.start_session(gid)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?",
+                (int(time.time()) - 30, sid2),
+            )
+            self.lib._db.commit()
+        self.lib.end_session(sid2, 0)
+        self.assertGreaterEqual(self.lib.game_stats(gid)["seconds"], 36029)
+        self.assertEqual(
+            self.lib.list_games()[0].played_seconds,
+            self.lib.game_stats(gid)["seconds"],
+        )
+
+        # Lowering the total below tracked session time clamps the display at 0.
+        self.lib.set_playtime(gid, 0)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], 0)
+        self.assertEqual(self.lib.list_games()[0].played_seconds, 0)
+        self.assertEqual(self.lib.overall_stats()["seconds"], 0)
+
+    def test_migrates_old_database(self):
+        path = Path(self.tmp.name) / "old.db"
+        con = sqlite3.connect(path)
+        con.executescript(
+            """
+            CREATE TABLE games (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                title        TEXT    NOT NULL DEFAULT '',
+                title_source TEXT    NOT NULL DEFAULT 'auto',
+                exe_path     TEXT    NOT NULL UNIQUE,
+                work_dir     TEXT    NOT NULL DEFAULT '',
+                args         TEXT    NOT NULL DEFAULT '',
+                launch_mode  TEXT    NOT NULL DEFAULT 'exec',
+                wine_binary  TEXT    NOT NULL DEFAULT '',
+                wine_prefix  TEXT    NOT NULL DEFAULT '',
+                locale       TEXT    NOT NULL DEFAULT '',
+                env_json     TEXT    NOT NULL DEFAULT '{}',
+                vndb_id      TEXT    NOT NULL DEFAULT '',
+                cover_path   TEXT    NOT NULL DEFAULT '',
+                meta_json    TEXT    NOT NULL DEFAULT '{}',
+                engine       TEXT    NOT NULL DEFAULT '',
+                favorite     INTEGER NOT NULL DEFAULT 0,
+                notes        TEXT    NOT NULL DEFAULT '',
+                added_at     INTEGER NOT NULL DEFAULT 0,
+                last_played  INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO games (title, exe_path) VALUES ('Old', '/tmp/old.exe');
+            """
+        )
+        con.commit()
+        con.close()
+        lib = Library(path)
+        try:
+            games = lib.list_games()
+            self.assertEqual(len(games), 1)
+            self.assertEqual(games[0].completed, 0)
+            self.assertEqual(games[0].playtime_offset, 0)
+            lib.update_game(games[0].id, completed=1, completed_at=123)
+            self.assertEqual(lib.get_game(games[0].id).completed, 1)
+            self.assertEqual(lib.get_game(games[0].id).completed_at, 123)
+            lib.set_playtime(games[0].id, 5400)
+            self.assertEqual(lib.game_stats(games[0].id)["seconds"], 5400)
+        finally:
+            lib.close()
+
+    def test_session_accounting(self):
+        gid = self.lib.add_game(Game(title="Test", exe_path="/tmp/a.exe"))
+        sid = self.lib.start_session(gid)
+        self.assertEqual(len(self.lib.open_sessions()), 1)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?", (int(time.time()) - 60, sid)
+            )
+            self.lib._db.commit()
+        duration = self.lib.end_session(sid, 0)
+        self.assertGreaterEqual(duration, 59)
+        stats = self.lib.game_stats(gid)
+        self.assertEqual(stats["sessions"], 1)
+        self.assertGreaterEqual(stats["seconds"], 59)
+        self.assertEqual(self.lib.overall_stats()["games"], 1)
+
+    def test_stale_session_recovery_uses_heartbeat(self):
+        gid = self.lib.add_game(Game(title="Test", exe_path="/tmp/a.exe"))
+        sid = self.lib.start_session(gid)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ?, heartbeat = ? WHERE id = ?",
+                (int(time.time()) - 300, int(time.time()) - 180, sid),
+            )
+            self.lib._db.commit()
+        self.assertEqual(self.lib.close_stale_sessions(), 1)
+        self.assertGreaterEqual(self.lib.game_stats(gid)["seconds"], 119)
+
+    def test_delete_game_cascades(self):
+        gid = self.lib.add_game(Game(title="Test", exe_path="/tmp/a.exe"))
+        sid = self.lib.start_session(gid)
+        self.lib.end_session(sid, 0)
+        self.lib.delete_game(gid)
+        self.assertEqual(self.lib.list_games(), [])
+        self.assertEqual(self.lib.recent_sessions(), [])
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.lib = Library(base / "test.db")
+        self.settings = Settings(base / "settings.json")
+        self.game_exe = base / "fake game.exe"
+        self.game_exe.write_text("#!/bin/sh\nsleep 20\n")
+        self.game_exe.chmod(self.game_exe.stat().st_mode | stat.S_IEXEC)
+        self.wine = base / "wine"
+        self.wine.write_text("#!/bin/sh\nsleep 20\n")
+        self.wine.chmod(self.wine.stat().st_mode | stat.S_IEXEC)
+        self.launcher = Launcher(self.lib, self.settings)
+        self.finished = []
+        self.launcher.on_finished.append(lambda gid, d, c: self.finished.append((gid, d, c)))
+        self.gid = self.lib.add_game(
+            Game(title="Fake", exe_path=str(self.game_exe), work_dir=str(base), wine_binary=str(self.wine))
+        )
+
+    def tearDown(self):
+        self.launcher.stop(self.gid)
+        time.sleep(0.5)
+        self.lib.close()
+        self.tmp.cleanup()
+
+    def test_launch_and_stop_records_session(self):
+        game = self.lib.get_game(self.gid)
+        run = self.launcher.launch(game)
+        self.assertGreater(run.pid, 0)
+        self.assertTrue(self.launcher.is_running(self.gid))
+        time.sleep(1.5)
+        self.launcher.stop(self.gid)
+        deadline = time.time() + 15
+        while self.launcher.is_running(self.gid) and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertFalse(self.launcher.is_running(self.gid))
+        self.assertEqual(len(self.finished), 1)
+        self.assertGreaterEqual(self.lib.game_stats(self.gid)["seconds"], 1)
+
+    def test_double_launch_is_rejected(self):
+        game = self.lib.get_game(self.gid)
+        self.launcher.launch(game)
+        from galmanager.launcher import LaunchError
+
+        with self.assertRaises(LaunchError):
+            self.launcher.launch(game)
+
+    def test_uninstalled_locale_is_not_forced(self):
+        from galmanager import launcher as launcher_mod
+
+        game = Game(
+            title="Locale",
+            exe_path=str(self.game_exe),
+            work_dir=str(Path(self.tmp.name)),
+            wine_binary=str(self.wine),
+            locale="xx_XX.UTF-8",
+        )
+        env = self.launcher.build_env(game)
+        self.assertNotEqual(env.get("LC_ALL"), "xx_XX.UTF-8")
+        self.assertNotEqual(env.get("LANG"), "xx_XX.UTF-8")
+        self.assertTrue(any("语言环境" in w for w in self.launcher.preflight(game)))
+        if launcher_mod._locale_supported("C.UTF-8"):
+            game.locale = "C.UTF-8"
+            env = self.launcher.build_env(game)
+            self.assertEqual(env.get("LC_ALL"), "C.UTF-8")
+            self.assertEqual(env.get("LANG"), "C.UTF-8")
+
+
+if __name__ == "__main__":
+    unittest.main()

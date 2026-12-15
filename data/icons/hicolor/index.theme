@@ -1,0 +1,18 @@
+[Icon Theme]
+Name=hicolor
+Comment=Custom icons shipped with GalManager
+Directories=scalable/apps,symbolic/actions
+
+[scalable/apps]
+Size=128
+MinSize=16
+MaxSize=512
+Type=Scalable
+Context=Applications
+
+[symbolic/actions]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Actions

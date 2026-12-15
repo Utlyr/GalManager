@@ -1,0 +1,534 @@
+"""Main application window: navigation, game actions, launcher glue."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+
+from .. import __version__
+from ..launcher import LaunchError
+from ..models import Game, format_duration
+from ..service import preferred_title
+from .add_dialog import AddGameDialog
+from .detail import GameDetailPage
+from .edit_dialog import EditGameDialog, PlaytimeDialog
+from .library import LibraryPage
+from .prefs import PreferencesDialog
+from .rematch_dialog import RematchDialog
+from .stats import StatsPage
+from .widgets import open_folder, run_async
+
+
+class MainWindow(Adw.ApplicationWindow):
+    def __init__(self, app) -> None:
+        super().__init__(application=app)
+        self.app = app
+        self.set_title("GalManager")
+        self.set_default_size(int(app.settings.get("window_width") or 1180), int(app.settings.get("window_height") or 800))
+        self.set_size_request(720, 520)
+
+        self._detail_page: GameDetailPage | None = None
+        self._stats_page: StatsPage | None = None
+        self._detail_page_id: int | None = None
+
+        self._nav = Adw.NavigationView()
+        self._library = LibraryPage(app)
+        self._nav.add(self._library)
+        self._nav.connect("popped", self._on_nav_popped)
+
+        self._toast_overlay = Adw.ToastOverlay()
+        self._toast_overlay.set_child(self._nav)
+        self.set_content(self._toast_overlay)
+
+        self._install_actions()
+        self._install_drop_target()
+
+        self.connect("close-request", self._on_close_request)
+
+        # launcher callbacks arrive from background threads
+        app.launcher.on_started.append(lambda game, run: GLib.idle_add(self._on_game_started, game.id))
+        app.launcher.on_finished.append(
+            lambda game_id, duration, code: GLib.idle_add(self._on_game_finished, game_id, duration, code)
+        )
+
+        GLib.timeout_add(1000, self._tick)
+
+    # ------------------------------------------------------------------
+    # setup helpers
+    # ------------------------------------------------------------------
+    def _install_actions(self) -> None:
+        actions = {
+            "preferences": lambda *_: self.show_preferences(),
+            "about": lambda *_: self.show_about(),
+            "refresh-covers": lambda *_: self.refresh_covers(),
+            "back": lambda *_: self._nav.pop() if self._nav.get_navigation_stack().get_n_items() > 1 else None,
+        }
+        for name, callback in actions.items():
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", callback)
+            self.add_action(action)
+
+    def _install_drop_target(self) -> None:
+        try:
+            file_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+            file_target.connect("drop", self._on_files_drop)
+            self.add_controller(file_target)
+        except Exception:  # pragma: no cover - older GTK
+            pass
+        try:
+            target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.COPY)
+            target.connect("drop", self._on_drop)
+            self.add_controller(target)
+        except Exception:  # pragma: no cover
+            pass
+
+    def _on_files_drop(self, _target, value, _x, _y) -> bool:
+        paths: list[str] = []
+        try:
+            for gfile in value.get_files():
+                path = gfile.get_path()
+                if path:
+                    paths.append(path)
+        except (AttributeError, TypeError):
+            return False
+        if paths:
+            self.add_from_paths(paths)
+            return True
+        return False
+
+    def _on_drop(self, _target, value, _x, _y) -> bool:
+        paths: list[str] = []
+        for line in str(value or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("file://"):
+                try:
+                    paths.append(Gio.File.new_for_uri(line).get_path() or "")
+                except GLib.Error:
+                    continue
+            elif os.path.isabs(line):
+                paths.append(line)
+        paths = [p for p in paths if p]
+        if paths:
+            self.add_from_paths(paths)
+            return True
+        return False
+
+    # ------------------------------------------------------------------
+    # navigation
+    # ------------------------------------------------------------------
+    def show_detail(self, game_id: int) -> None:
+        game = self.app.library.get_game(game_id)
+        if game is None:
+            self.toast("这个游戏已不在库中")
+            return
+        page = GameDetailPage(self.app, game_id)
+        self._nav.push(page)
+        self._detail_page = page
+        self._detail_page_id = game_id
+
+    def show_stats(self) -> None:
+        if self._stats_page is None:
+            self._stats_page = StatsPage(self.app)
+            self._nav.add(self._stats_page)
+        self._stats_page.refresh()
+        self._nav.push_by_tag("stats")
+
+    def _on_nav_popped(self, _nav, page) -> None:
+        if page is self._stats_page:
+            self._stats_page = None
+        elif page is self._detail_page:
+            self._detail_page = None
+            self._detail_page_id = None
+
+    def _visible_detail(self) -> GameDetailPage | None:
+        page = self._nav.get_visible_page()
+        if isinstance(page, GameDetailPage):
+            return page
+        return None
+
+    # ------------------------------------------------------------------
+    # toasts / dialogs
+    # ------------------------------------------------------------------
+    def toast(self, text: str, timeout: int = 4) -> None:
+        item = Adw.Toast.new(text)
+        item.set_timeout(timeout)
+        self._toast_overlay.add_toast(item)
+
+    def show_preferences(self) -> None:
+        PreferencesDialog(self.app).present(self)
+
+    def show_about(self) -> None:
+        dialog = Adw.AboutDialog(
+            application_name="GalManager",
+            application_icon="io.github.galmanager.GalManager",
+            developer_name="GalManager 项目组",
+            version=__version__,
+            comments="Linux 下的本地 galgame 管理器：Wine 启动、时长记录、VNDB 资料匹配。",
+            website="https://vndb.org",
+            license_type=Gtk.License.MIT_X11,
+        )
+        dialog.present(self)
+
+    def show_edit_dialog(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        EditGameDialog(self.app, fresh).present(self)
+
+    def show_playtime_dialog(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        PlaytimeDialog(self.app, fresh).present(self)
+
+    def set_playtime(self, game_id: int, total_seconds: int) -> None:
+        fresh = self.app.library.get_game(game_id)
+        if fresh is None:
+            return
+        total = max(0, int(total_seconds))
+        self.app.library.set_playtime(game_id, total)
+        text = format_duration(total) if total > 0 else "未游玩"
+        self.on_game_changed(game_id, message=f"已更新累计游玩时长：{text}")
+
+    def show_rematch_dialog(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        RematchDialog(self.app, fresh).present(self)
+
+    def open_game_folder(self, game: Game | None) -> None:
+        if game is None:
+            return
+        folder = game.work_dir or str(Path(game.exe_path).parent)
+        if os.path.isdir(folder):
+            open_folder(folder)
+        else:
+            self.toast("找不到游戏文件夹")
+
+    # ------------------------------------------------------------------
+    # adding games
+    # ------------------------------------------------------------------
+    def choose_and_add(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("选择游戏可执行文件")
+        dialog.set_modal(True)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        exe_filter = Gtk.FileFilter()
+        exe_filter.set_name("Windows 可执行文件 (*.exe, *.bat, *.lnk)")
+        for pattern in ("*.exe", "*.EXE", "*.bat", "*.BAT", "*.lnk"):
+            exe_filter.add_pattern(pattern)
+        filters.append(exe_filter)
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("所有文件")
+        all_filter.add_pattern("*")
+        filters.append(all_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(exe_filter)
+        last_dir = str(self.app.settings.get("last_add_dir") or "")
+        if last_dir and os.path.isdir(last_dir):
+            dialog.set_initial_folder(Gio.File.new_for_path(last_dir))
+
+        def done(dlg, result) -> None:
+            try:
+                gfile = dlg.open_finish(result)
+            except GLib.Error:
+                return
+            if gfile is not None and gfile.get_path():
+                self.add_from_paths([gfile.get_path()])
+
+        dialog.open(self, None, done)
+
+    def add_from_paths(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        exe_path = paths[0]
+        if not exe_path.lower().endswith((".exe", ".bat", ".lnk")):
+            self.toast("请选择 galgame 的 .exe 可执行文件")
+            return
+        if self.app.library.find_by_exe(str(Path(exe_path).resolve())):
+            self.toast("这个 .exe 已经在库中了")
+            return
+        AddGameDialog(self.app, exe_path).present(self)
+
+    def on_game_added(self, game_id: int, search_meta: dict | None) -> None:
+        self._library.refresh()
+        game = self.app.library.get_game(game_id)
+        if game is None:
+            return
+        self.show_detail(game_id)
+        self.toast(f"已添加「{game.display_title}」")
+        if search_meta and search_meta.get("id"):
+            self._enrich(game_id, search_meta)
+
+    # ------------------------------------------------------------------
+    # metadata enrichment
+    # ------------------------------------------------------------------
+    def _enrich(self, game_id: int, search_meta: dict, announce: str | None = None) -> None:
+        vn_id = search_meta.get("id") or ""
+        if not vn_id:
+            return
+
+        def work():
+            detail = None
+            try:
+                detail = self.app.service.detail(vn_id)
+            except Exception:
+                detail = None
+            meta = detail or search_meta
+            cover_path = ""
+            try:
+                cover_path = self.app.service.ensure_cover(meta)
+            except Exception:
+                cover_path = ""
+            return meta, cover_path
+
+        def done(result) -> None:
+            meta, cover_path = result
+            game = self.app.library.get_game(game_id)
+            if game is None:
+                return
+            changes: dict = {"meta_json": json.dumps(meta, ensure_ascii=False)}
+            if cover_path:
+                changes["cover_path"] = cover_path
+            self.app.library.update_game(game_id, **changes)
+            self._library.refresh()
+            if self._detail_page is not None and self._detail_page_id == game_id:
+                self._detail_page.refresh()
+            if announce:
+                self.toast(announce)
+
+        def failed(exc) -> None:
+            if announce:
+                self.toast(f"获取 VNDB 资料失败：{exc}")
+
+        run_async(work, done, failed)
+
+    def apply_match(self, game_id: int, meta: dict | None) -> None:
+        game = self.app.library.get_game(game_id)
+        if game is None:
+            return
+        if meta is None:
+            self.app.library.update_game(
+                game_id, vndb_id="", meta_json="{}", cover_path="", title_source="manual"
+            )
+            self._library.refresh()
+            if self._detail_page is not None and self._detail_page_id == game_id:
+                self._detail_page.refresh()
+            self.toast("已清除 VNDB 匹配信息")
+            return
+
+        changes: dict = {
+            "vndb_id": meta.get("id") or "",
+            "meta_json": json.dumps(meta, ensure_ascii=False),
+            "title_source": "vndb",
+        }
+        new_title = preferred_title(meta)
+        if new_title and game.title_source != "manual":
+            changes["title"] = new_title
+        self.app.library.update_game(game_id, **changes)
+        self._library.refresh()
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.refresh()
+        self._enrich(game_id, meta, announce=f"已匹配：{new_title or meta.get('title', '')}")
+
+    def refresh_covers(self) -> None:
+        games = [g for g in self.app.library.list_games() if g.vndb_id]
+        if not games:
+            self.toast("没有可刷新的封面")
+            return
+
+        def work():
+            updated = 0
+            for game in games:
+                vn_id = game.vndb_id
+                try:
+                    meta = self.app.service.detail(vn_id, force=True) or game.meta
+                    dest = self.app.service.cover_path(vn_id)
+                    try:
+                        dest.unlink()
+                    except OSError:
+                        pass
+                    path = self.app.service.ensure_cover(meta)
+                    if path:
+                        updated += 1
+                        self.app.library.update_game(game.id, cover_path=path, meta_json=json.dumps(meta, ensure_ascii=False))
+                except Exception:
+                    continue
+            return updated
+
+        def done(updated: int) -> None:
+            self.app.texture_cache.clear()
+            self._library.refresh()
+            if self._detail_page is not None:
+                self._detail_page.refresh()
+            self.toast(f"封面已刷新（{updated} 个）")
+
+        run_async(work, done)
+
+    # ------------------------------------------------------------------
+    # launching
+    # ------------------------------------------------------------------
+    def play_game(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        launcher = self.app.launcher
+        if launcher.is_running(fresh.id):
+            self.toast("游戏已经在运行了")
+            return
+        warnings = launcher.preflight(fresh)
+        if not os.path.isfile(os.path.expanduser(fresh.exe_path)):
+            self.toast("找不到游戏可执行文件，请检查是否被移动")
+            return
+        if launcher.resolved_wine(fresh) is None:
+            self.toast(f"找不到 Wine（{launcher.wine_binary(fresh)}）。请安装 wine 或在设置中修改路径。", 6)
+            return
+        try:
+            launcher.launch(fresh)
+        except LaunchError as exc:
+            self.toast(str(exc), 6)
+            return
+        self.toast(f"正在启动「{fresh.display_title}」")
+        not_locale = [w for w in warnings if "语言环境" in w]
+        if not_locale:
+            self.toast(
+                "提示：系统未生成 "
+                + self._locale_hint(fresh)
+                + " 语言环境，已改用系统默认语言环境；文本可能显示异常",
+                5,
+            )
+
+    @staticmethod
+    def _locale_hint(game: Game) -> str:
+        return game.locale.strip() or "ja_JP.UTF-8"
+
+    def stop_game(self, game: Game | None) -> None:
+        if game is None:
+            return
+        if not self.app.launcher.is_running(game.id):
+            return
+        self.app.launcher.stop(game.id)
+        self.toast("正在停止游戏…")
+
+    def _on_game_started(self, game_id: int) -> bool:
+        game = self.app.library.get_game(game_id)
+        if game is not None:
+            self._library.update_card(game)
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.tick()
+        return False
+
+    def _on_game_finished(self, game_id: int, duration: int, exit_code) -> bool:
+        game = self.app.library.get_game(game_id)
+        self._library.refresh()
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.refresh()
+        if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
+            self._stats_page.refresh()
+        if game is not None:
+            if exit_code not in (0, None):
+                self.toast(f"「{game.display_title}」已结束（退出码 {exit_code}）· 本次 {format_duration(duration)}", 5)
+            else:
+                self.toast(f"「{game.display_title}」已结束 · 本次游玩 {format_duration(duration)}")
+        return False
+
+    # ------------------------------------------------------------------
+    # edits / removal
+    # ------------------------------------------------------------------
+    def toggle_completed(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        self.set_completed(fresh.id, not bool(fresh.completed))
+
+    def set_completed(self, game_id: int, completed: bool) -> None:
+        fresh = self.app.library.get_game(game_id)
+        if fresh is None:
+            return
+        completed = bool(completed)
+        self.app.library.update_game(
+            game_id,
+            completed=1 if completed else 0,
+            completed_at=int(time.time()) if completed else 0,
+        )
+        self.on_game_changed(
+            game_id, message="已标记为已通关" if completed else "已取消通关标记"
+        )
+
+    def on_game_changed(self, game_id: int, message: str | None = None) -> None:
+        self._library.refresh()
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.refresh()
+        game = self.app.library.get_game(game_id)
+        if message and game is not None:
+            self.toast(message)
+
+    def on_settings_changed(self) -> None:
+        self._library.refresh()
+        if self._detail_page is not None:
+            self._detail_page.refresh()
+
+    def confirm_remove(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        dialog = Adw.AlertDialog()
+        dialog.set_heading(f"移除「{fresh.display_title}」？")
+        dialog.set_body("只会从 GalManager 的库中移除记录，不会删除游戏文件。\n该游戏的游玩记录也会一并删除。")
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("remove", "移除")
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response) -> None:
+            if response != "remove":
+                return
+            if self.app.launcher.is_running(fresh.id):
+                self.app.launcher.stop(fresh.id)
+            self.app.library.delete_game(fresh.id)
+            self._library.refresh()
+            if self._detail_page is not None and self._detail_page_id == fresh.id:
+                if self._nav.get_visible_page() is self._detail_page:
+                    self._nav.pop()
+                self._detail_page = None
+                self._detail_page_id = None
+            self.toast(f"已移除「{fresh.display_title}」")
+
+        dialog.connect("response", on_response)
+        dialog.present(self)
+
+    # ------------------------------------------------------------------
+    # periodic tick + shutdown
+    # ------------------------------------------------------------------
+    def _tick(self) -> bool:
+        self._library.tick()
+        detail = self._visible_detail()
+        if detail is not None:
+            detail.tick()
+        return True
+
+    def _on_close_request(self, *_args) -> bool:
+        self.app.settings.update(
+            {"window_width": self.get_width(), "window_height": self.get_height()}
+        )
+        self.app.launcher.shutdown()
+        return False

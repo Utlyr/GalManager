@@ -1,0 +1,335 @@
+"""Reusable widgets and small UI helpers."""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+from pathlib import Path
+from typing import Callable
+
+from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk, Pango
+
+from . import UI_DIR
+
+_SENTINEL = object()
+
+
+# ---------------------------------------------------------------------------
+# threading
+# ---------------------------------------------------------------------------
+
+def run_async(
+    func: Callable[[], object],
+    on_done: Callable[[object], None] | None = None,
+    on_error: Callable[[BaseException], None] | None = None,
+) -> threading.Thread:
+    """Run `func` off the GTK main thread, deliver the result back on it."""
+
+    def worker() -> None:
+        try:
+            result = func()
+        except BaseException as exc:  # noqa: BLE001 - forwarded to the UI
+            if on_error is not None:
+                GLib.idle_add(lambda: (on_error(exc), False)[1])
+            return
+        if on_done is not None:
+            GLib.idle_add(lambda: (on_done(result), False)[1])
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    return thread
+
+
+# ---------------------------------------------------------------------------
+# loading images
+# ---------------------------------------------------------------------------
+
+def file_texture(path: str | Path) -> Gdk.Texture | None:
+    try:
+        return Gdk.Texture.new_from_filename(str(path))
+    except (GLib.Error, TypeError, ValueError):
+        return None
+
+
+def hash_color(seed: str) -> Gdk.RGBA:
+    digest = hashlib.md5((seed or "galgame").encode("utf-8")).digest()
+    hue = digest[0] / 255.0
+    import colorsys
+
+    red, green, blue = colorsys.hls_to_rgb(hue, 0.36, 0.42)
+    color = Gdk.RGBA()
+    color.red, color.green, color.blue, color.alpha = red, green, blue, 1.0
+    return color
+
+
+class CoverImage(Gtk.Widget):
+    """A texture drawn with rounded corners and CSS box shadow.
+
+    `fit` controls scaling: "cover" crops to fill, "contain" letterboxes.
+    Without a texture a stable colour block is painted (used as placeholder).
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        radius: int = 13,
+        texture: Gdk.Texture | None = None,
+        seed: str | None = "",
+        fit: str = "cover",
+        css_class: str = "cover",
+    ) -> None:
+        super().__init__()
+        self._texture = texture
+        self._radius = float(radius)
+        self._fit = fit
+        if seed is None:
+            self._color = Gdk.RGBA()
+            self._color.red, self._color.green, self._color.blue, self._color.alpha = 0.5, 0.5, 0.56, 0.18
+        else:
+            self._color = hash_color(seed)
+        self.set_size_request(width, height)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.CENTER)
+        if css_class:
+            self.add_css_class(css_class)
+
+    def set_texture(self, texture: Gdk.Texture | None) -> None:
+        self._texture = texture
+        self.queue_draw()
+
+    def get_texture(self) -> Gdk.Texture | None:
+        return self._texture
+
+    def set_seed(self, seed: str) -> None:
+        self._color = hash_color(seed)
+        self.queue_draw()
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:  # noqa: N802
+        width = self.get_width()
+        height = self.get_height()
+        if width <= 0 or height <= 0:
+            return
+        bounds = Graphene.Rect()
+        bounds.init(0, 0, width, height)
+        rounded = Gsk.RoundedRect()
+        rounded.init_from_rect(bounds, self._radius)
+        snapshot.push_rounded_clip(rounded)
+
+        texture = self._texture
+        if texture is not None:
+            try:
+                tex_w, tex_h = texture.get_width(), texture.get_height()
+            except Exception:  # pragma: no cover - broken texture
+                tex_w = tex_h = 0
+            if tex_w > 0 and tex_h > 0:
+                if self._fit == "cover":
+                    scale = max(width / tex_w, height / tex_h)
+                else:
+                    scale = min(width / tex_w, height / tex_h)
+                draw_w, draw_h = tex_w * scale, tex_h * scale
+                target = Graphene.Rect()
+                target.init((width - draw_w) / 2.0, (height - draw_h) / 2.0, draw_w, draw_h)
+                snapshot.append_texture(texture, target)
+            else:
+                snapshot.append_color(self._color, bounds)
+        else:
+            snapshot.append_color(self._color, bounds)
+
+        snapshot.pop()
+
+
+def make_clickable(widget: Gtk.Widget, callback: Callable[[], None], tooltip: str | None = None) -> None:
+    """Turn any widget into a clickable target (left click calls `callback`)."""
+    widget.set_cursor_from_name("pointer")
+    if tooltip:
+        widget.set_tooltip_text(tooltip)
+    click = Gtk.GestureClick()
+    click.set_button(Gdk.BUTTON_PRIMARY)
+    click.connect("released", lambda *_args: callback())
+    widget.add_controller(click)
+
+
+class ImageViewer(Adw.Dialog):
+    """Lightbox dialog that shows an image scaled to fit a large preview area."""
+
+    def __init__(
+        self,
+        texture: Gdk.Texture,
+        title: str = "图片预览",
+        subtitle: str = "",
+    ) -> None:
+        super().__init__()
+        self.set_title(title or "图片预览")
+
+        # Pick a content size that keeps the image's aspect ratio.
+        try:
+            tex_w = max(1, texture.get_width())
+            tex_h = max(1, texture.get_height())
+        except Exception:  # pragma: no cover - broken texture
+            tex_w, tex_h = 16, 9
+        scale = min(1040.0 / tex_w, 620.0 / tex_h)
+        width = int(min(1040, max(420, tex_w * scale)))
+        height = int(min(620, max(280, tex_h * scale)))
+        self.set_content_width(width)
+        self.set_content_height(height)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=title or "图片预览", subtitle=subtitle))
+        toolbar.add_top_bar(header)
+
+        area = Gtk.Box()
+        area.add_css_class("viewer-area")
+        area.set_hexpand(True)
+        area.set_vexpand(True)
+        image = CoverImage(0, 0, 0, texture=texture, seed=None, fit="contain", css_class="viewer-image")
+        image.set_hexpand(True)
+        image.set_vexpand(True)
+        image.set_halign(Gtk.Align.FILL)
+        image.set_valign(Gtk.Align.FILL)
+        area.append(image)
+        toolbar.set_content(area)
+        self.set_child(toolbar)
+
+
+# ---------------------------------------------------------------------------
+# tiny widget factories
+# ---------------------------------------------------------------------------
+
+def chip(text: str, *css_classes: str, tooltip: str | None = None) -> Gtk.Label:
+    label = Gtk.Label(label=text)
+    label.add_css_class("chip")
+    for name in css_classes:
+        label.add_css_class(name)
+    label.set_valign(Gtk.Align.CENTER)
+    if tooltip:
+        label.set_tooltip_text(tooltip)
+    return label
+
+
+def label(
+    text: str,
+    *css_classes: str,
+    wrap: bool = False,
+    selectable: bool = False,
+    max_chars: int | None = None,
+    xalign: float = 0.0,
+    lines: int | None = None,
+) -> Gtk.Label:
+    widget = Gtk.Label(label=text)
+    widget.set_xalign(xalign)
+    if wrap:
+        widget.set_wrap(True)
+        widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    if lines is not None:
+        widget.set_lines(lines)
+        widget.set_ellipsize(Pango.EllipsizeMode.END)
+        if not wrap:
+            widget.set_max_width_chars(max_chars or 10)
+    widget.set_selectable(selectable)
+    for name in css_classes:
+        widget.add_css_class(name)
+    return widget
+
+
+def icon_button(icon_name: str, tooltip: str, css_classes: tuple[str, ...] = ()) -> Gtk.Button:
+    button = Gtk.Button.new_from_icon_name(icon_name)
+    button.set_tooltip_text(tooltip)
+    button.add_css_class("flat")
+    for name in css_classes:
+        button.add_css_class(name)
+    return button
+
+
+def clear_container(container: Gtk.Widget) -> None:
+    child = container.get_first_child()
+    while child is not None:
+        following = child.get_next_sibling()
+        container.remove(child)
+        child = following
+
+
+def open_folder(path: str) -> None:
+    """Open a folder with the desktop's default file manager."""
+    import subprocess
+
+    try:
+        subprocess.Popen(
+            ["xdg-open", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def open_uri(uri: str) -> None:
+    import subprocess
+
+    try:
+        subprocess.Popen(
+            ["xdg-open", uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def setup_css() -> None:
+    provider = Gtk.CssProvider()
+    css_path = UI_DIR / "style.css"
+    try:
+        provider.load_from_path(str(css_path))
+    except GLib.Error as exc:  # pragma: no cover
+        print(f"GalManager: failed to load stylesheet: {exc}")
+        return
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+
+def menu_button(icon_name: str, tooltip: str, entries, css_classes: tuple[str, ...] = ("flat",)) -> Gtk.MenuButton:
+    """A MenuButton with a popover of flat action buttons.
+
+    `entries` items are (text, icon_name, callback) or (..., "destructive").
+    """
+    button = Gtk.MenuButton()
+    button.set_icon_name(icon_name)
+    button.set_tooltip_text(tooltip)
+    for name in css_classes:
+        button.add_css_class(name)
+
+    popover = Gtk.Popover()
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.set_margin_top(6)
+    box.set_margin_bottom(6)
+    box.set_margin_start(6)
+    box.set_margin_end(6)
+    for entry in entries:
+        text, icon, callback = entry[0], entry[1], entry[2]
+        destructive = "destructive" in entry[3:]
+        item = Gtk.Button()
+        item.add_css_class("flat")
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        content.append(Gtk.Image.new_from_icon_name(icon))
+        content.append(Gtk.Label(label=text, xalign=0.0, hexpand=True))
+        item.set_child(content)
+        if destructive:
+            item.add_css_class("destructive-action")
+        item.connect("clicked", lambda _b, cb=callback, p=popover: (p.popdown(), cb()))
+        box.append(item)
+    popover.set_child(box)
+    button.set_popover(popover)
+    return button
+
+
+def toast(overlay: Adw.ToastOverlay, text: str, timeout: int = 3) -> None:
+    item = Adw.Toast.new(text)
+    item.set_timeout(timeout)
+    overlay.add_toast(item)

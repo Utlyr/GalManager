@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "galmanager"
+version = "0.1.0"
+description = "Linux 下的本地 galgame 管理器：Wine 启动、游玩时长记录与 VNDB 资料匹配"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "GalManager" }]
+keywords = ["galgame", "visual-novel", "wine", "vndb", "gtk4"]
+classifiers = [
+  "Environment :: X11 Applications :: GTK",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Games/Entertainment",
+]
+
+# PyGObject / GTK4 / libadwaita are provided by the distribution:
+#   Arch:   sudo pacman -S python-gobject gtk4 libadwaita wine
+#   Debian: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 wine
+dependencies = []
+
+[project.scripts]
+galmanager = "galmanager.__main__:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["galmanager*"]
+
+[tool.setuptools.package-data]
+galmanager = ["ui/style.css"]

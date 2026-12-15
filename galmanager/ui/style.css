@@ -1,0 +1,212 @@
+/* ------------------------------------------------------------------
+ * GalManager custom styling (works on top of Adwaita light & dark)
+ * ------------------------------------------------------------------ */
+
+.game-card {
+  padding: 8px;
+  border-radius: 18px;
+}
+.game-card:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+
+flowboxchild {
+  padding: 0;
+  background: none;
+  outline: none;
+}
+
+.cover {
+  border-radius: 13px;
+  box-shadow: 0 6px 18px alpha(black, 0.32);
+}
+.hero-cover {
+  border-radius: 16px;
+  box-shadow: 0 14px 36px alpha(black, 0.50);
+}
+
+.badge {
+  background-color: alpha(black, 0.66);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.76em;
+  font-weight: 700;
+  min-height: 0;
+}
+.badge-running {
+  background-color: #ff5d8f;
+  color: #ffffff;
+}
+.badge-fav {
+  background-color: alpha(black, 0.5);
+  color: #ff8fab;
+  padding: 2px 7px;
+  font-size: 0.9em;
+}
+.badge-done {
+  background-color: alpha(#2ec27e, 0.92);
+  color: #ffffff;
+}
+
+.card-title {
+  font-weight: 700;
+  font-size: 1.0em;
+  line-height: 1.25;
+}
+.dim {
+  color: alpha(currentColor, 0.62);
+}
+.faint {
+  color: alpha(currentColor, 0.45);
+}
+.small {
+  font-size: 0.86em;
+}
+.tiny {
+  font-size: 0.78em;
+}
+.title-xl {
+  font-size: 1.85em;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.title-lg {
+  font-size: 1.25em;
+  font-weight: 700;
+}
+.section-title {
+  font-weight: 700;
+  font-size: 1.02em;
+}
+.mono {
+  font-family: "JetBrains Mono", "Fira Code", "Source Code Pro", monospace;
+  font-size: 0.88em;
+}
+
+.chip {
+  background-color: alpha(currentColor, 0.09);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 0.85em;
+  min-height: 0;
+}
+.chip-accent {
+  background-color: alpha(@accent_bg_color, 0.18);
+  color: @accent_color;
+}
+.chip-rating {
+  background-color: alpha(#f6b73c, 0.20);
+  color: #e5a00d;
+  font-weight: 700;
+}
+.chip-ok {
+  background-color: alpha(#2ec27e, 0.18);
+  color: #26a269;
+  font-weight: 600;
+}
+.chip-warn {
+  background-color: alpha(#f6b73c, 0.20);
+  color: #e5a00d;
+  font-weight: 600;
+}
+.chip-ghost {
+  background-color: alpha(currentColor, 0.07);
+  color: alpha(currentColor, 0.7);
+}
+
+.hero {
+  border-radius: 22px;
+  padding: 24px;
+  background: linear-gradient(135deg, alpha(@accent_bg_color, 0.20), alpha(#ff5d8f, 0.08) 55%, transparent 100%);
+}
+
+.play-button {
+  border-radius: 999px;
+  padding: 10px 30px;
+  font-weight: 700;
+  font-size: 1.05em;
+  min-height: 46px;
+}
+.play-button image {
+  -gtk-icon-size: 20px;
+}
+
+.screenshot {
+  border-radius: 12px;
+  box-shadow: 0 4px 14px alpha(black, 0.28);
+}
+
+.viewer-area {
+  background-color: alpha(black, 0.88);
+}
+.viewer-image {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.result-row {
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+.result-row:selected,
+.result-row:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+.result-row:selected {
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+.result-row-title {
+  font-weight: 700;
+}
+
+.session-row {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.05);
+}
+
+.bar-track {
+  background-color: alpha(currentColor, 0.08);
+  border-radius: 999px;
+  min-height: 6px;
+}
+.bar-fill {
+  background-color: #ff5d8f;
+  border-radius: 999px;
+  min-height: 6px;
+}
+
+.stat-tile {
+  border-radius: 18px;
+  padding: 18px 20px;
+  background-color: alpha(currentColor, 0.055);
+}
+.stat-value {
+  font-size: 1.7em;
+  font-weight: 800;
+}
+.stat-label {
+  font-size: 0.85em;
+  color: alpha(currentColor, 0.6);
+}
+
+.timer {
+  font-feature-settings: "tnum";
+  font-weight: 700;
+  color: #ff5d8f;
+}
+
+.warning-label {
+  color: #e5a00d;
+}
+
+.drop-hint {
+  border: 2px dashed alpha(@accent_color, 0.7);
+  border-radius: 20px;
+  background-color: alpha(@accent_bg_color, 0.10);
+}
+
+.dialog-body {
+  padding: 20px 24px 24px 24px;
+}
