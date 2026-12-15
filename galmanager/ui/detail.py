@@ -63,6 +63,9 @@ class GameDetailPage(Adw.NavigationPage):
         self._fav_button: Gtk.ToggleButton | None = None
         self._done_button: Gtk.ToggleButton | None = None
         self._ymgal_loading = False
+        self._wide_layout = self._compute_wide_layout()
+        self._resize_source: int | None = None
+        self.connect("map", self._on_page_map)
 
         # ---- header -------------------------------------------------------
         toolbar = Adw.ToolbarView()
@@ -103,25 +106,69 @@ class GameDetailPage(Adw.NavigationPage):
 
         # ---- scrolling body ----------------------------------------------
         self._body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
-        self._body.set_margin_top(18)
-        self._body.set_margin_bottom(32)
-        self._body.set_margin_start(22)
-        self._body.set_margin_end(22)
+        self._body.set_margin_top(22)
+        self._body.set_margin_bottom(36)
+        self._body.set_margin_start(28)
+        self._body.set_margin_end(28)
 
         clamp = Adw.Clamp()
-        clamp.set_maximum_size(940)
-        clamp.set_tightening_threshold(780)
+        clamp.set_maximum_size(1460)
+        clamp.set_tightening_threshold(1120)
         clamp.set_child(self._body)
 
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_vexpand(True)
-        scroller.set_child(clamp)
+        self._scroller = Gtk.ScrolledWindow()
+        self._scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroller.set_vexpand(True)
+        self._scroller.set_child(clamp)
 
-        toolbar.set_content(scroller)
+        toolbar.set_content(self._scroller)
         self.set_child(toolbar)
 
         self.refresh()
+
+    # ------------------------------------------------------------------
+    # responsive layout helpers
+    # ------------------------------------------------------------------
+    def _compute_wide_layout(self) -> bool:
+        width = 0
+        window = getattr(self.app, "window", None)
+        if window is not None:
+            try:
+                width = int(window.get_width() or 0)
+            except Exception:
+                width = 0
+        if width <= 0:
+            try:
+                width = int(self.app.settings.get("window_width") or 1180)
+            except Exception:
+                width = 1180
+        return width >= 1080
+
+    def _on_page_map(self, *_args) -> None:
+        if self._resize_source is None:
+            self._resize_source = GLib.timeout_add(320, self._poll_layout_width)
+
+    def _poll_layout_width(self) -> bool:
+        if not self.get_mapped():
+            self._resize_source = None
+            return False
+        wide = self._compute_wide_layout()
+        if wide != self._wide_layout:
+            self._wide_layout = wide
+            self._rebuild_preserving_scroll()
+        return True
+
+    def _rebuild_preserving_scroll(self) -> None:
+        adjustment = self._scroller.get_vadjustment()
+        offset = adjustment.get_value() if adjustment is not None else 0.0
+        self._rebuild()
+        if offset > 0 and adjustment is not None:
+            def restore() -> bool:
+                if adjustment is not None:
+                    adjustment.set_value(offset)
+                return False
+
+            GLib.timeout_add(60, restore)
 
     # ------------------------------------------------------------------
     def refresh(self) -> None:
@@ -161,31 +208,93 @@ class GameDetailPage(Adw.NavigationPage):
         self._clear()
         self._body.append(self._build_hero(game))
 
+        main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        main_col.set_hexpand(True)
+        main_col.set_valign(Gtk.Align.START)
+        side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        side_col.set_valign(Gtk.Align.START)
+
         if self.app.settings.get("show_screenshots"):
             shots = self._build_screenshots(game)
             if shots is not None:
-                self._body.append(shots)
+                main_col.append(shots)
 
         description = clean_description(game.meta.get("description") or "")
         if description:
-            self._body.append(self._build_description(description))
+            main_col.append(self._build_description(description))
+
+        main_col.append(self._build_characters(game))
 
         tags = self._build_tags(game)
         if tags is not None:
-            self._body.append(tags)
+            side_col.append(tags)
+        side_col.append(self._build_sessions())
+        side_col.append(self._build_runtime_info(game))
 
-        self._body.append(self._build_characters(game))
-        self._body.append(self._build_sessions())
-        self._body.append(self._build_runtime_info(game))
+        if self._wide_layout:
+            grid = Gtk.Grid()
+            grid.set_column_spacing(20)
+            grid.set_column_homogeneous(False)
+            grid.set_hexpand(True)
+            side_col.set_size_request(356, -1)
+            grid.attach(main_col, 0, 0, 1, 1)
+            grid.attach(side_col, 1, 0, 1, 1)
+            self._body.append(grid)
+        else:
+            self._body.append(main_col)
+            self._body.append(side_col)
+
         self._maybe_fetch_ymgal()
         self.tick()
+
+    # ------------------------------------------------------------------
+    # shared panel builders
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _panel() -> Gtk.Box:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        panel.add_css_class("detail-panel")
+        panel.set_hexpand(True)
+        return panel
+
+    @staticmethod
+    def _panel_header(
+        title: str,
+        subtitle: str = "",
+        actions: list[Gtk.Widget] | None = None,
+    ) -> Gtk.Box:
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        accent = Gtk.Box()
+        accent.add_css_class("panel-accent")
+        accent.set_valign(Gtk.Align.CENTER)
+        accent.set_size_request(4, 18)
+        header.append(accent)
+        header.append(label(title, "panel-title"))
+        if subtitle:
+            subtitle_label = label(subtitle, "small", "faint")
+            subtitle_label.set_valign(Gtk.Align.CENTER)
+            header.append(subtitle_label)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+        for action in actions or []:
+            header.append(action)
+        return header
 
     # ------------------------------------------------------------------
     def _build_hero(self, game: Game) -> Gtk.Widget:
         hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
         hero.add_css_class("hero")
+        hero.set_hexpand(True)
 
-        cover = CoverImage(184, 258, 16, seed=game.vndb_id or game.exe_path, css_class="hero-cover")
+        cover_width, cover_height = (210, 294) if self._wide_layout else (184, 258)
+        cover = CoverImage(
+            cover_width,
+            cover_height,
+            18,
+            seed=game.vndb_id or game.exe_path,
+            css_class="hero-cover",
+        )
         cover.set_valign(Gtk.Align.START)
         texture = self.app.cover_texture(game.cover_path) if game.cover_path else None
         if texture is not None:
@@ -217,8 +326,8 @@ class GameDetailPage(Adw.NavigationPage):
         info.set_hexpand(True)
         info.set_valign(Gtk.Align.START)
 
-        title_label = label(game.display_title, "title-xl", wrap=True)
-        title_label.set_max_width_chars(24)
+        title_label = label(game.display_title, "hero-title", wrap=True)
+        title_label.set_max_width_chars(30 if self._wide_layout else 22)
         info.append(title_label)
 
         # secondary titles
@@ -310,8 +419,29 @@ class GameDetailPage(Adw.NavigationPage):
         self._timer_label = timer
         info.append(actions)
 
-        # stats line
         stats = self._stats
+        if not self._wide_layout:
+            info.append(self._build_compact_stats(stats))
+
+        # preflight warnings
+        warnings = self.app.launcher.preflight(game)
+        if warnings:
+            warn = label("⚠ " + "；".join(warnings), "warning-label", "small", wrap=True)
+            info.append(warn)
+
+        if not game.vndb_id:
+            match_button = Gtk.Button(label="匹配 VNDB 资料")
+            match_button.add_css_class("flat")
+            match_button.set_halign(Gtk.Align.START)
+            match_button.connect("clicked", lambda _b: self.app.window.show_rematch_dialog(self._game))
+            info.append(match_button)
+
+        hero.append(info)
+        if self._wide_layout:
+            hero.append(self._build_hero_stats(stats))
+        return hero
+
+    def _build_compact_stats(self, stats: dict) -> Gtk.Widget:
         if stats["sessions"] or stats["seconds"] > 0:
             stat_bits = [f"累计 {format_duration(stats['seconds'])}"]
             if stats["sessions"]:
@@ -330,23 +460,102 @@ class GameDetailPage(Adw.NavigationPage):
         edit_time.set_valign(Gtk.Align.CENTER)
         edit_time.connect("clicked", lambda _b: self.app.window.show_playtime_dialog(self._game))
         stats_row.append(edit_time)
-        info.append(stats_row)
+        return stats_row
 
-        # preflight warnings
-        warnings = self.app.launcher.preflight(game)
-        if warnings:
-            warn = label("⚠ " + "；".join(warnings), "warning-label", "small", wrap=True)
-            info.append(warn)
+    def _build_hero_stats(self, stats: dict) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.add_css_class("hero-stats")
+        panel.set_size_request(258, -1)
+        panel.set_valign(Gtk.Align.FILL)
 
-        if not game.vndb_id:
-            match_button = Gtk.Button(label="匹配 VNDB 资料")
-            match_button.add_css_class("flat")
-            match_button.set_halign(Gtk.Align.START)
-            match_button.connect("clicked", lambda _b: self.app.window.show_rematch_dialog(self._game))
-            info.append(match_button)
+        panel.append(label("游玩概览", "hero-eyebrow"))
 
-        hero.append(info)
-        return hero
+        primary = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        primary.add_css_class("hero-stat-tile")
+        primary.add_css_class("hero-stat-primary")
+        primary.append(label("累计时长", "hero-stat-label"))
+        seconds = stats["seconds"]
+        primary.append(
+            label(
+                format_duration(seconds) if seconds > 0 else "尚未游玩",
+                "hero-stat-value",
+                wrap=True,
+            )
+        )
+        panel.append(primary)
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(8)
+        grid.set_row_spacing(8)
+        grid.set_column_homogeneous(True)
+        grid.set_hexpand(True)
+
+        count_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        count_tile.add_css_class("hero-stat-tile")
+        count_tile.set_hexpand(True)
+        count_tile.append(label("游玩次数", "hero-stat-label"))
+        count_tile.append(
+            label(
+                f"{stats['sessions']} 次" if stats["sessions"] else "—",
+                "hero-stat-value",
+            )
+        )
+        grid.attach(count_tile, 0, 0, 1, 1)
+
+        last_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        last_tile.add_css_class("hero-stat-tile")
+        last_tile.set_hexpand(True)
+        last_tile.append(label("最近游玩", "hero-stat-label"))
+        last_value = label(
+            format_timestamp(stats["last"], "%Y-%m-%d") if stats["last"] else "—",
+            "hero-stat-value",
+        )
+        if stats["last"]:
+            last_value.set_tooltip_text(
+                format_timestamp(stats["last"], "%Y-%m-%d %H:%M")
+            )
+        last_tile.append(last_value)
+        grid.attach(last_tile, 1, 0, 1, 1)
+
+        first_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        first_tile.add_css_class("hero-stat-tile")
+        first_tile.set_hexpand(True)
+        first_tile.append(label("首次游玩", "hero-stat-label"))
+        first_value = label(
+            format_timestamp(stats["first"], "%Y-%m-%d") if stats["first"] else "—",
+            "hero-stat-value",
+        )
+        if stats["first"]:
+            first_value.set_tooltip_text(
+                format_timestamp(stats["first"], "%Y-%m-%d %H:%M")
+            )
+        first_tile.append(first_value)
+        grid.attach(first_tile, 0, 1, 1, 1)
+
+        avg_tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        avg_tile.add_css_class("hero-stat-tile")
+        avg_tile.set_hexpand(True)
+        avg_tile.append(label("平均每次", "hero-stat-label"))
+        if stats["sessions"] and seconds > 0:
+            per_session = seconds / stats["sessions"]
+            if per_session >= 3600:
+                avg_text = f"{per_session / 3600:.1f} 小时"
+            else:
+                avg_text = f"{max(1, round(per_session / 60))} 分钟"
+        else:
+            avg_text = "—"
+        avg_tile.append(label(avg_text, "hero-stat-value"))
+        grid.attach(avg_tile, 1, 1, 1, 1)
+        panel.append(grid)
+
+        edit_button = Gtk.Button(label="编辑游玩时长")
+        edit_button.add_css_class("flat")
+        edit_button.set_halign(Gtk.Align.START)
+        edit_button.connect(
+            "clicked", lambda _b: self.app.window.show_playtime_dialog(self._game)
+        )
+        panel.append(edit_button)
+        return panel
 
     # ------------------------------------------------------------------
     def _build_screenshots(self, game: Game) -> Gtk.Widget | None:
@@ -363,16 +572,16 @@ class GameDetailPage(Adw.NavigationPage):
             step = len(shots) / 8.0
             shots = [shots[int(i * step)] for i in range(8)]
 
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        section.append(label("画面预览", "section-title"))
+        panel = self._panel()
+        panel.append(self._panel_header("画面预览", f"{len(shots)} 张截图"))
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        scroller.set_min_content_height(142)
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row.set_margin_bottom(4)
+        scroller.set_min_content_height(162)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.set_margin_bottom(8)
         for shot in shots:
-            view = CoverImage(240, 135, 11, seed=None, css_class="screenshot")
+            view = CoverImage(276, 155, 12, seed=None, css_class="screenshot")
             holder = Gtk.Box()
             holder.set_valign(Gtk.Align.CENTER)
             holder.append(view)
@@ -392,19 +601,19 @@ class GameDetailPage(Adw.NavigationPage):
 
             self.app.ensure_image(shot.get("url") or "", make_deliver(view))
         scroller.set_child(row)
-        section.append(scroller)
-        return section
+        panel.append(scroller)
+        return panel
 
     def _build_description(self, description: str) -> Gtk.Widget:
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        section.append(label("简介", "section-title"))
-        desc = label(description, wrap=True, selectable=True)
+        panel = self._panel()
+        panel.append(self._panel_header("简介"))
+        desc = label(description, "detail-description", wrap=True, selectable=True)
         desc.set_lines(7)
         desc.set_ellipsize(Pango.EllipsizeMode.END)
         if self._description_expanded:
             desc.set_lines(-1)
             desc.set_ellipsize(Pango.EllipsizeMode.NONE)
-        section.append(desc)
+        panel.append(desc)
 
         long_enough = len(description) > 380 or description.count("\n") > 5
         if long_enough:
@@ -412,12 +621,12 @@ class GameDetailPage(Adw.NavigationPage):
             toggle.add_css_class("flat")
             toggle.set_halign(Gtk.Align.START)
             toggle.connect("clicked", self._on_toggle_description)
-            section.append(toggle)
-        return section
+            panel.append(toggle)
+        return panel
 
     def _on_toggle_description(self, _button) -> None:
         self._description_expanded = not self._description_expanded
-        self._rebuild()
+        self._rebuild_preserving_scroll()
 
     def _show_image(self, texture, title: str = "", subtitle: str = "") -> None:
         if texture is None:
@@ -429,16 +638,16 @@ class GameDetailPage(Adw.NavigationPage):
         if not raw_tags:
             return None
         raw_tags.sort(key=lambda t: (t.get("rating") or 0), reverse=True)
-        chosen = raw_tags[:14]
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        section.append(label("标签", "section-title"))
+        chosen = raw_tags[:16]
+        panel = self._panel()
+        panel.append(self._panel_header("标签", f"{len(chosen)} 个"))
         wrap = Adw.WrapBox()
         wrap.set_child_spacing(6)
         wrap.set_line_spacing(6)
         for tag in chosen:
             wrap.append(chip(tag["name"]))
-        section.append(wrap)
-        return section
+        panel.append(wrap)
+        return panel
 
     # ------------------------------------------------------------------
     # YMGalgame characters
@@ -549,27 +758,19 @@ class GameDetailPage(Adw.NavigationPage):
         if block and isinstance(block.get("characters"), list):
             characters = [c for c in block["characters"] if isinstance(c, dict)]
 
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        title = label("角色", "section-title")
-        header.append(title)
+        panel = self._panel()
         if block and block.get("gid") and characters:
             source_text = f"月幕 Galgame · {len(characters)} 位角色"
         else:
             source_text = "月幕 Galgame"
-        source_label = label(source_text, "small", "faint")
-        source_label.set_valign(Gtk.Align.CENTER)
-        header.append(source_label)
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        header.append(spacer)
 
+        actions: list[Gtk.Widget] = []
         search_btn = Gtk.Button.new_from_icon_name("edit-find-symbolic")
         search_btn.set_tooltip_text("搜索 / 更换月幕匹配")
         search_btn.add_css_class("flat")
         search_btn.set_valign(Gtk.Align.CENTER)
         search_btn.connect("clicked", lambda _b: self._open_ymgal_dialog())
-        header.append(search_btn)
+        actions.append(search_btn)
 
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_btn.set_tooltip_text("刷新月幕角色资料")
@@ -582,7 +783,7 @@ class GameDetailPage(Adw.NavigationPage):
                 force=True, announce="正在刷新月幕角色…"
             ),
         )
-        header.append(refresh_btn)
+        actions.append(refresh_btn)
 
         if block and block.get("gid") and block.get("status") == "ok":
             link_btn = Gtk.Button.new_from_icon_name("go-next-symbolic")
@@ -591,9 +792,9 @@ class GameDetailPage(Adw.NavigationPage):
             link_btn.set_valign(Gtk.Align.CENTER)
             link_url = block.get("url") or f"https://www.ymgal.games/GA{block['gid']}"
             link_btn.connect("clicked", lambda _b, url=link_url: open_uri(url))
-            header.append(link_btn)
+            actions.append(link_btn)
 
-        section.append(header)
+        panel.append(self._panel_header("角色", source_text, actions))
 
         if self._ymgal_loading and characters:
             busy_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -601,7 +802,7 @@ class GameDetailPage(Adw.NavigationPage):
             spinner.set_size_request(14, 14)
             busy_row.append(spinner)
             busy_row.append(label("正在更新月幕角色资料…", "tiny", "faint"))
-            section.append(busy_row)
+            panel.append(busy_row)
         elif isinstance(block, dict) and block.get("refresh_error"):
             warning = label(
                 f"⚠ 刷新失败，当前显示的是缓存资料：{block.get('error') or ''}",
@@ -609,18 +810,19 @@ class GameDetailPage(Adw.NavigationPage):
                 "small",
                 wrap=True,
             )
-            section.append(warning)
+            panel.append(warning)
 
         if characters:
+            columns = 3 if self._wide_layout else 2
             grid = Gtk.Grid()
             grid.set_column_spacing(12)
             grid.set_row_spacing(12)
             grid.set_column_homogeneous(True)
             for index, character in enumerate(characters):
                 card = self._build_character_card(character)
-                grid.attach(card, index % 2, index // 2, 1, 1)
-            section.append(grid)
-            return section
+                grid.attach(card, index % columns, index // columns, 1, 1)
+            panel.append(grid)
+            return panel
 
         if self._ymgal_loading or block_needs_fetch(block):
             loading_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -630,8 +832,8 @@ class GameDetailPage(Adw.NavigationPage):
             loading_row.append(
                 label("正在从月幕 Galgame 加载角色资料…", "small", "dim")
             )
-            section.append(loading_row)
-            return section
+            panel.append(loading_row)
+            return panel
 
         if isinstance(block, dict) and block.get("status") == "not_found":
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -648,8 +850,8 @@ class GameDetailPage(Adw.NavigationPage):
             search.set_valign(Gtk.Align.CENTER)
             search.connect("clicked", lambda _b: self._open_ymgal_dialog())
             row.append(search)
-            section.append(row)
-            return section
+            panel.append(row)
+            return panel
 
         if isinstance(block, dict) and block.get("status") == "error":
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -670,11 +872,11 @@ class GameDetailPage(Adw.NavigationPage):
                 ),
             )
             row.append(retry)
-            section.append(row)
-            return section
+            panel.append(row)
+            return panel
 
-        section.append(label("月幕条目暂无角色资料。", "small", "faint"))
-        return section
+        panel.append(label("月幕条目暂无角色资料。", "small", "faint"))
+        return panel
 
     def _build_character_card(self, character: dict) -> Gtk.Widget:
         name = str(character.get("chineseName") or character.get("name") or "未知角色")
@@ -796,52 +998,100 @@ class GameDetailPage(Adw.NavigationPage):
 
     # ------------------------------------------------------------------
     def _build_sessions(self) -> Gtk.Widget:
-        group = Adw.PreferencesGroup(title="游玩记录")
+        panel = self._panel()
+        subtitle = f"{len(self._sessions)} 条" if self._sessions else ""
+        panel.append(self._panel_header("游玩记录", subtitle))
         if not self._sessions:
-            row = Adw.ActionRow()
-            row.set_title("还没有游玩记录")
-            row.set_subtitle("点击「开始游戏」后，本次时长会自动记录在这里。")
-            group.add(row)
-            return group
+            panel.append(
+                label(
+                    "还没有游玩记录。点击「开始游戏」后，本次时长会自动记录在这里。",
+                    "small",
+                    "faint",
+                    wrap=True,
+                )
+            )
+            return panel
 
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for session in self._sessions:
-            row = Adw.ActionRow()
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.add_css_class("detail-session-row")
+            dot = Gtk.Box()
+            dot.add_css_class("session-dot")
             if session.source == "potatovn":
-                row.set_title(
+                dot.add_css_class("session-dot-imported")
+            dot.set_valign(Gtk.Align.CENTER)
+            dot.set_size_request(9, 9)
+            row.append(dot)
+
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            text.set_hexpand(True)
+            if session.source == "potatovn":
+                title_text = (
                     f"{format_timestamp(session.started_at, '%Y-%m-%d')} · PotatoVN 日汇总"
                 )
-                row.set_subtitle("从 PotatoVN 导入的历史每日游玩时长（无逐次启动时间）")
+                sub_text = "导入的每日游玩时长"
             else:
-                row.set_title(format_timestamp(session.started_at, "%Y-%m-%d %H:%M"))
+                title_text = format_timestamp(session.started_at, "%Y-%m-%d %H:%M")
                 start = format_timestamp(session.started_at, "%H:%M")
                 end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
-                row.set_subtitle(f"{start} → {end}")
-            duration = label(format_duration(session.duration), "dim")
+                sub_text = f"{start} → {end}"
+            text.append(label(title_text, "session-title", wrap=True))
+            text.append(label(sub_text, "tiny", "faint"))
+            row.append(text)
+
+            duration = label(format_duration(session.duration), "session-duration")
             duration.set_valign(Gtk.Align.CENTER)
-            row.add_suffix(duration)
-            group.add(row)
-        return group
+            row.append(duration)
+            list_box.append(row)
+        panel.append(list_box)
+        return panel
+
+    def _detail_info_row(
+        self,
+        name: str,
+        value: str,
+        *,
+        mono: bool = False,
+        suffix: Gtk.Widget | None = None,
+    ) -> Gtk.Widget:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.add_css_class("detail-info-row")
+        key = label(name, "detail-info-key")
+        key.set_size_request(92, -1)
+        key.set_valign(Gtk.Align.START)
+        row.append(key)
+        classes = ["detail-info-value", "mono"] if mono else ["detail-info-value"]
+        val = label(value, *classes, wrap=True, selectable=True)
+        val.set_hexpand(True)
+        val.set_max_width_chars(34)
+        row.append(val)
+        if suffix is not None:
+            suffix.set_valign(Gtk.Align.CENTER)
+            row.append(suffix)
+        return row
 
     def _build_runtime_info(self, game: Game) -> Gtk.Widget:
-        group = Adw.PreferencesGroup(title="文件与启动设置")
+        panel = self._panel()
         edit = Gtk.Button(label="编辑")
         edit.add_css_class("flat")
         edit.set_valign(Gtk.Align.CENTER)
         edit.connect("clicked", lambda _b: self.app.window.show_edit_dialog(self._game))
-        group.set_header_suffix(edit)
+        panel.append(self._panel_header("文件与启动设置", actions=[edit]))
 
-        exe_row = Adw.ActionRow()
-        exe_row.set_title("可执行文件")
-        exe_row.set_subtitle(game.exe_path)
-        exe_row.set_subtitle_selectable(True)
         folder_button = Gtk.Button.new_from_icon_name("folder-open-symbolic")
         folder_button.set_tooltip_text("打开所在文件夹")
         folder_button.add_css_class("flat")
         folder_button.set_valign(Gtk.Align.CENTER)
-        folder_button.connect("clicked", lambda _b: open_folder(game.work_dir or str(game.exe_path.rsplit("/", 1)[0])))
-        exe_row.add_suffix(folder_button)
-        exe_row.set_activatable_widget(folder_button)
-        group.add(exe_row)
+        folder_button.connect(
+            "clicked",
+            lambda _b: open_folder(game.work_dir or str(game.exe_path.rsplit("/", 1)[0])),
+        )
+        panel.append(
+            self._detail_info_row(
+                "可执行文件", game.exe_path, mono=True, suffix=folder_button
+            )
+        )
 
         mode_text = "wine start /unix game.exe" if game.launch_mode == "start" else "wine game.exe"
         rows: list[tuple[str, str]] = [("启动方式", mode_text)]
@@ -859,24 +1109,19 @@ class GameDetailPage(Adw.NavigationPage):
             rows.append(("备注", game.notes))
 
         for name, value in rows:
-            row = Adw.ActionRow()
-            row.set_title(name)
-            row.set_subtitle(value)
-            row.set_subtitle_selectable(True)
-            group.add(row)
+            panel.append(self._detail_info_row(name, value))
 
         if game.vndb_id:
-            link_row = Adw.ActionRow()
-            link_row.set_title("VNDB 页面")
-            link_row.set_subtitle(game.vndb_url)
             open_button = Gtk.Button.new_from_icon_name("go-next-symbolic")
             open_button.set_tooltip_text("在浏览器中打开")
             open_button.add_css_class("flat")
             open_button.set_valign(Gtk.Align.CENTER)
             open_button.connect("clicked", lambda _b, url=game.vndb_url: open_uri(url))
-            link_row.add_suffix(open_button)
-            link_row.set_activatable_widget(open_button)
-            group.add(link_row)
+            panel.append(
+                self._detail_info_row(
+                    "VNDB 页面", game.vndb_url, suffix=open_button
+                )
+            )
 
         ymgal_block = self._ymgal_block(game)
         if (
@@ -887,19 +1132,18 @@ class GameDetailPage(Adw.NavigationPage):
             ymgal_url = ymgal_block.get("url") or (
                 f"https://www.ymgal.games/GA{ymgal_block['gid']}"
             )
-            link_row = Adw.ActionRow()
-            link_row.set_title("月幕 Galgame 页面")
-            link_row.set_subtitle(ymgal_url)
             open_button = Gtk.Button.new_from_icon_name("go-next-symbolic")
             open_button.set_tooltip_text("在浏览器中打开")
             open_button.add_css_class("flat")
             open_button.set_valign(Gtk.Align.CENTER)
             open_button.connect("clicked", lambda _b, url=ymgal_url: open_uri(url))
-            link_row.add_suffix(open_button)
-            link_row.set_activatable_widget(open_button)
-            group.add(link_row)
+            panel.append(
+                self._detail_info_row(
+                    "月幕 Galgame 页面", ymgal_url, suffix=open_button
+                )
+            )
 
-        return group
+        return panel
 
     # ------------------------------------------------------------------
     def _on_favorite_toggled(self, button: Gtk.ToggleButton) -> None:

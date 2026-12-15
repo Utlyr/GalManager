@@ -231,8 +231,8 @@ paned.sidebar-paned > separator:hover {
   box-shadow: 0 7px 20px alpha(black, 0.26);
 }
 .hero-cover {
-  border-radius: 18px;
-  box-shadow: 0 14px 36px alpha(black, 0.42);
+  border-radius: 20px;
+  box-shadow: 0 16px 38px alpha(black, 0.40);
 }
 
 /* ---- badges & chips --------------------------------------------- */
@@ -330,15 +330,118 @@ paned.sidebar-paned > separator:hover {
 
 /* ---- detail page ------------------------------------------------ */
 .hero {
-  border-radius: 24px;
-  padding: 24px;
-  border: 1px solid alpha(#ff8fab, 0.12);
+  border-radius: 28px;
+  padding: 26px;
+  border: 1px solid alpha(#ff8fab, 0.18);
+  background-image: linear-gradient(
+    130deg,
+    alpha(#ff8fab, 0.20),
+    alpha(#b8a1ff, 0.13) 46%,
+    alpha(#7bd8c0, 0.11) 100%
+  );
+  box-shadow: 0 12px 32px alpha(#b8a1ff, 0.12);
+}
+.hero-title {
+  font-size: 2.05em;
+  font-weight: 800;
+  line-height: 1.12;
+}
+.hero-stats {
+  border-radius: 20px;
+  padding: 14px;
+  border: 1px solid alpha(#ff8fab, 0.20);
+  background-color: alpha(currentColor, 0.045);
+  box-shadow: 0 4px 16px alpha(#ff8fab, 0.08);
+}
+.hero-stat-tile {
+  border-radius: 14px;
+  padding: 9px 12px;
+  border: 1px solid alpha(currentColor, 0.055);
+  background-color: alpha(currentColor, 0.04);
+}
+.hero-stat-primary {
+  border-color: alpha(#ff8fab, 0.22);
   background-image: linear-gradient(
     135deg,
-    alpha(#ff8fab, 0.18),
-    alpha(#b8a1ff, 0.10) 48%,
-    alpha(#7bd8c0, 0.08) 100%
+    alpha(#ff8fab, 0.16),
+    alpha(#b8a1ff, 0.11)
   );
+}
+.hero-stat-label {
+  font-size: 0.76em;
+  color: alpha(currentColor, 0.56);
+}
+.hero-stat-value {
+  font-weight: 800;
+  font-size: 0.98em;
+}
+.hero-stat-primary .hero-stat-value {
+  font-size: 1.34em;
+  color: @gm_rose;
+}
+.hero-stats button {
+  border-radius: 999px;
+  padding: 5px 12px;
+  background-color: alpha(#b8a1ff, 0.12);
+  border: 1px solid alpha(#b8a1ff, 0.18);
+}
+.hero-stats button:hover {
+  background-color: alpha(#b8a1ff, 0.20);
+}
+.detail-panel {
+  border-radius: 22px;
+  padding: 18px 20px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.028);
+  box-shadow: 0 4px 18px alpha(currentColor, 0.025);
+}
+.panel-accent {
+  border-radius: 999px;
+  background-image: linear-gradient(180deg, #ff8fab, #b8a1ff);
+}
+.panel-title {
+  font-weight: 800;
+  font-size: 1.04em;
+}
+.detail-description {
+  font-size: 0.96em;
+}
+.detail-session-row {
+  padding: 9px 11px;
+  border-radius: 14px;
+  border: 1px solid alpha(#b8a1ff, 0.13);
+  background-color: alpha(#b8a1ff, 0.07);
+}
+.session-dot {
+  border-radius: 999px;
+  background-image: linear-gradient(135deg, #ff8fab, #ffb38a);
+}
+.session-dot-imported {
+  background-image: linear-gradient(135deg, #b8a1ff, #7bd8c0);
+}
+.session-title {
+  font-weight: 600;
+  font-size: 0.88em;
+}
+.session-duration {
+  border-radius: 999px;
+  padding: 2px 9px;
+  background-color: alpha(#7bd8c0, 0.20);
+  color: #1f9d82;
+  font-weight: 700;
+  font-size: 0.78em;
+}
+.detail-info-row {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.03);
+}
+.detail-info-key {
+  font-size: 0.78em;
+  color: alpha(currentColor, 0.52);
+}
+.detail-info-value {
+  font-size: 0.86em;
 }
 .play-button {
   border-radius: 999px;
@@ -353,6 +456,7 @@ paned.sidebar-paned > separator:hover {
 .screenshot {
   border-radius: 14px;
   box-shadow: 0 4px 14px alpha(black, 0.24);
+  border: 1px solid alpha(currentColor, 0.08);
 }
 .character-card {
   border-radius: 18px;
