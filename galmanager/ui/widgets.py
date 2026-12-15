@@ -246,6 +246,119 @@ class CoverImage(Gtk.Widget):
         snapshot.pop()
 
 
+class AdaptiveImage(Gtk.Widget):
+    """An image widget whose frame follows the image's aspect ratio.
+
+    Unlike :class:`CoverImage`, which has a fixed frame and crops images with
+    "cover", this widget calculates its frame from the texture's actual aspect
+    ratio (bounded by ``max_width`` / ``max_height``) so the whole image stays
+    visible without letterboxing or cropping.
+    """
+
+    def __init__(
+        self,
+        max_width: int = 420,
+        max_height: int = 270,
+        radius: int = 14,
+        texture: Gdk.Texture | None = None,
+        seed: str | None = "",
+        placeholder_width: int = 128,
+        placeholder_height: int = 176,
+        css_class: str = "character-image",
+    ) -> None:
+        super().__init__()
+        self._texture = texture
+        self._radius = float(radius)
+        self._max_width = max(1, int(max_width))
+        self._max_height = max(1, int(max_height))
+        self._placeholder_width = max(1, int(placeholder_width))
+        self._placeholder_height = max(1, int(placeholder_height))
+        if seed is None:
+            self._color = Gdk.RGBA()
+            self._color.red = 0.5
+            self._color.green = 0.5
+            self._color.blue = 0.56
+            self._color.alpha = 0.18
+        else:
+            self._color = hash_color(seed)
+        self.set_halign(Gtk.Align.START)
+        self.set_valign(Gtk.Align.START)
+        if css_class:
+            self.add_css_class(css_class)
+        self._sync_size_request()
+
+    def _sync_size_request(self) -> None:
+        width, height = self._natural_size()
+        self.set_size_request(width, height)
+
+    def set_texture(self, texture: Gdk.Texture | None) -> None:
+        self._texture = texture
+        self._sync_size_request()
+        self.queue_draw()
+
+    def get_texture(self) -> Gdk.Texture | None:
+        return self._texture
+
+    def set_seed(self, seed: str) -> None:
+        self._color = hash_color(seed)
+        self.queue_draw()
+
+    def _source_dims(self) -> tuple[int, int]:
+        texture = self._texture
+        if texture is not None:
+            try:
+                width, height = texture.get_width(), texture.get_height()
+                if width > 0 and height > 0:
+                    return int(width), int(height)
+            except Exception:  # pragma: no cover - broken texture
+                pass
+        return self._placeholder_width, self._placeholder_height
+
+    def _natural_size(self) -> tuple[int, int]:
+        if self._texture is None:
+            return self._placeholder_width, self._placeholder_height
+        width, height = self._source_dims()
+        scale = min(self._max_width / width, self._max_height / height)
+        return (
+            max(1, int(round(width * scale))),
+            max(1, int(round(height * scale))),
+        )
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:  # noqa: N802
+        width = self.get_width()
+        height = self.get_height()
+        if width <= 0 or height <= 0:
+            return
+        bounds = Graphene.Rect()
+        bounds.init(0, 0, width, height)
+        rounded = Gsk.RoundedRect()
+        rounded.init_from_rect(bounds, self._radius)
+        snapshot.push_rounded_clip(rounded)
+
+        texture = self._texture
+        drawn = False
+        if texture is not None:
+            try:
+                tex_w, tex_h = texture.get_width(), texture.get_height()
+            except Exception:  # pragma: no cover - broken texture
+                tex_w = tex_h = 0
+            if tex_w > 0 and tex_h > 0:
+                scale = min(width / tex_w, height / tex_h)
+                draw_w, draw_h = tex_w * scale, tex_h * scale
+                target = Graphene.Rect()
+                target.init(
+                    (width - draw_w) / 2.0,
+                    (height - draw_h) / 2.0,
+                    draw_w,
+                    draw_h,
+                )
+                snapshot.append_texture(texture, target)
+                drawn = True
+        if not drawn:
+            snapshot.append_color(self._color, bounds)
+        snapshot.pop()
+
+
 def make_clickable(widget: Gtk.Widget, callback: Callable[[], None], tooltip: str | None = None) -> None:
     """Turn any widget into a clickable target (left click calls `callback`)."""
     widget.set_cursor_from_name("pointer")

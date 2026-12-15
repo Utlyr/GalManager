@@ -16,6 +16,7 @@ from ..ymgal import (
     fetch_ymgal_for_gid,
 )
 from .widgets import (
+    AdaptiveImage,
     CoverImage,
     ImageViewer,
     chip,
@@ -678,36 +679,37 @@ class GameDetailPage(Adw.NavigationPage):
     def _build_character_card(self, character: dict) -> Gtk.Widget:
         name = str(character.get("chineseName") or character.get("name") or "未知角色")
         original = str(character.get("name") or "")
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         card.add_css_class("character-card")
         card.set_hexpand(True)
 
-        portrait = CoverImage(
-            112,
-            148,
-            14,
+        portrait = AdaptiveImage(
+            max_width=220,
+            max_height=280,
+            radius=14,
             seed=str(character.get("cid") or name),
             css_class="character-image",
         )
-        portrait.set_valign(Gtk.Align.START)
-        holder = Gtk.Box()
-        holder.set_valign(Gtk.Align.START)
         overlay = Gtk.Overlay()
         overlay.set_child(portrait)
+        overlay.set_halign(Gtk.Align.START)
+        overlay.set_valign(Gtk.Align.START)
+        glyph = Gtk.Label(label=name[:1])
+        glyph.add_css_class("title-xl")
+        glyph.set_opacity(0.45)
+        glyph.set_halign(Gtk.Align.CENTER)
+        glyph.set_valign(Gtk.Align.CENTER)
+        overlay.add_overlay(glyph)
         image_url = str(character.get("image") or "")
         if image_url:
-            def deliver(texture, target=portrait) -> None:
+            def deliver(texture, target=portrait, placeholder=glyph) -> None:
                 if texture is not None:
                     target.set_texture(texture)
+                    placeholder.set_visible(False)
+                else:
+                    target.set_texture(None)
 
             self.app.ensure_image(image_url, deliver)
-        else:
-            glyph = Gtk.Label(label=name[:1])
-            glyph.add_css_class("title-xl")
-            glyph.set_opacity(0.45)
-            glyph.set_halign(Gtk.Align.CENTER)
-            glyph.set_valign(Gtk.Align.CENTER)
-            overlay.add_overlay(glyph)
         make_clickable(
             overlay,
             lambda p=portrait, n=name: self._show_image(
@@ -715,8 +717,7 @@ class GameDetailPage(Adw.NavigationPage):
             ),
             tooltip="点击查看角色大图",
         )
-        holder.append(overlay)
-        card.append(holder)
+        card.append(overlay)
 
         text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text_box.set_hexpand(True)
