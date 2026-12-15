@@ -251,9 +251,10 @@ class GameDetailPage(Adw.NavigationPage):
     # shared panel builders
     # ------------------------------------------------------------------
     @staticmethod
-    def _panel() -> Gtk.Box:
+    def _panel(tone: str = "pink") -> Gtk.Box:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         panel.add_css_class("detail-panel")
+        panel.add_css_class(f"tone-{tone}")
         panel.set_hexpand(True)
         return panel
 
@@ -262,13 +263,27 @@ class GameDetailPage(Adw.NavigationPage):
         title: str,
         subtitle: str = "",
         actions: list[Gtk.Widget] | None = None,
+        *,
+        icon: str = "",
+        tone: str = "pink",
     ) -> Gtk.Box:
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        accent = Gtk.Box()
-        accent.add_css_class("panel-accent")
-        accent.set_valign(Gtk.Align.CENTER)
-        accent.set_size_request(4, 18)
-        header.append(accent)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+        if icon:
+            icon_box = Gtk.Box()
+            icon_box.add_css_class("panel-icon")
+            icon_box.add_css_class(f"panel-icon-{tone}")
+            icon_box.set_valign(Gtk.Align.CENTER)
+            icon_box.set_size_request(28, 28)
+            icon_widget = Gtk.Image.new_from_icon_name(icon)
+            icon_widget.set_pixel_size(15)
+            icon_box.append(icon_widget)
+            header.append(icon_box)
+        else:
+            accent = Gtk.Box()
+            accent.add_css_class("panel-accent")
+            accent.set_valign(Gtk.Align.CENTER)
+            accent.set_size_request(4, 18)
+            header.append(accent)
         header.append(label(title, "panel-title"))
         if subtitle:
             subtitle_label = label(subtitle, "small", "faint")
@@ -403,6 +418,7 @@ class GameDetailPage(Adw.NavigationPage):
         stop = Gtk.Button()
         stop.add_css_class("destructive-action")
         stop.add_css_class("pill")
+        stop.add_css_class("stop-button")
         stop.set_tooltip_text("结束游戏进程并记录本次时长")
         stop_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         stop_content.append(Gtk.Image.new_from_icon_name("media-playback-stop-symbolic"))
@@ -572,8 +588,15 @@ class GameDetailPage(Adw.NavigationPage):
             step = len(shots) / 8.0
             shots = [shots[int(i * step)] for i in range(8)]
 
-        panel = self._panel()
-        panel.append(self._panel_header("画面预览", f"{len(shots)} 张截图"))
+        panel = self._panel("pink")
+        panel.append(
+            self._panel_header(
+                "画面预览",
+                f"{len(shots)} 张截图",
+                icon="image-x-generic-symbolic",
+                tone="pink",
+            )
+        )
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
@@ -605,8 +628,14 @@ class GameDetailPage(Adw.NavigationPage):
         return panel
 
     def _build_description(self, description: str) -> Gtk.Widget:
-        panel = self._panel()
-        panel.append(self._panel_header("简介"))
+        panel = self._panel("peach")
+        panel.append(
+            self._panel_header(
+                "简介",
+                icon="text-x-generic-symbolic",
+                tone="peach",
+            )
+        )
         desc = label(description, "detail-description", wrap=True, selectable=True)
         desc.set_lines(7)
         desc.set_ellipsize(Pango.EllipsizeMode.END)
@@ -639,13 +668,20 @@ class GameDetailPage(Adw.NavigationPage):
             return None
         raw_tags.sort(key=lambda t: (t.get("rating") or 0), reverse=True)
         chosen = raw_tags[:16]
-        panel = self._panel()
-        panel.append(self._panel_header("标签", f"{len(chosen)} 个"))
+        panel = self._panel("mint")
+        panel.append(
+            self._panel_header(
+                "标签",
+                f"{len(chosen)} 个",
+                icon="tag-symbolic",
+                tone="mint",
+            )
+        )
         wrap = Adw.WrapBox()
         wrap.set_child_spacing(6)
         wrap.set_line_spacing(6)
-        for tag in chosen:
-            wrap.append(chip(tag["name"]))
+        for index, tag in enumerate(chosen):
+            wrap.append(chip(tag["name"], f"tag-chip tag-chip-{index % 4}"))
         panel.append(wrap)
         return panel
 
@@ -758,7 +794,7 @@ class GameDetailPage(Adw.NavigationPage):
         if block and isinstance(block.get("characters"), list):
             characters = [c for c in block["characters"] if isinstance(c, dict)]
 
-        panel = self._panel()
+        panel = self._panel("lilac")
         if block and block.get("gid") and characters:
             source_text = f"月幕 Galgame · {len(characters)} 位角色"
         else:
@@ -794,7 +830,15 @@ class GameDetailPage(Adw.NavigationPage):
             link_btn.connect("clicked", lambda _b, url=link_url: open_uri(url))
             actions.append(link_btn)
 
-        panel.append(self._panel_header("角色", source_text, actions))
+        panel.append(
+            self._panel_header(
+                "角色",
+                source_text,
+                actions,
+                icon="system-users-symbolic",
+                tone="lilac",
+            )
+        )
 
         if self._ymgal_loading and characters:
             busy_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -998,9 +1042,16 @@ class GameDetailPage(Adw.NavigationPage):
 
     # ------------------------------------------------------------------
     def _build_sessions(self) -> Gtk.Widget:
-        panel = self._panel()
+        panel = self._panel("peach")
         subtitle = f"{len(self._sessions)} 条" if self._sessions else ""
-        panel.append(self._panel_header("游玩记录", subtitle))
+        panel.append(
+            self._panel_header(
+                "游玩记录",
+                subtitle,
+                icon="document-open-recent-symbolic",
+                tone="peach",
+            )
+        )
         if not self._sessions:
             panel.append(
                 label(
@@ -1072,12 +1123,19 @@ class GameDetailPage(Adw.NavigationPage):
         return row
 
     def _build_runtime_info(self, game: Game) -> Gtk.Widget:
-        panel = self._panel()
+        panel = self._panel("mint")
         edit = Gtk.Button(label="编辑")
         edit.add_css_class("flat")
         edit.set_valign(Gtk.Align.CENTER)
         edit.connect("clicked", lambda _b: self.app.window.show_edit_dialog(self._game))
-        panel.append(self._panel_header("文件与启动设置", actions=[edit]))
+        panel.append(
+            self._panel_header(
+                "文件与启动设置",
+                actions=[edit],
+                icon="applications-system-symbolic",
+                tone="mint",
+            )
+        )
 
         folder_button = Gtk.Button.new_from_icon_name("folder-open-symbolic")
         folder_button.set_tooltip_text("打开所在文件夹")

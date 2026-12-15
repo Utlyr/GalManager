@@ -332,14 +332,15 @@ paned.sidebar-paned > separator:hover {
 .hero {
   border-radius: 28px;
   padding: 26px;
-  border: 1px solid alpha(#ff8fab, 0.18);
+  border: 1px solid alpha(#ff8fab, 0.22);
   background-image: linear-gradient(
     130deg,
-    alpha(#ff8fab, 0.20),
-    alpha(#b8a1ff, 0.13) 46%,
-    alpha(#7bd8c0, 0.11) 100%
+    alpha(#ff8fab, 0.24),
+    alpha(#ffd6e7, 0.15) 28%,
+    alpha(#b8a1ff, 0.16) 58%,
+    alpha(#7bd8c0, 0.14) 100%
   );
-  box-shadow: 0 12px 32px alpha(#b8a1ff, 0.12);
+  box-shadow: 0 16px 40px alpha(#ff8fab, 0.14);
 }
 .hero-title {
   font-size: 2.05em;
@@ -349,9 +350,15 @@ paned.sidebar-paned > separator:hover {
 .hero-stats {
   border-radius: 20px;
   padding: 14px;
-  border: 1px solid alpha(#ff8fab, 0.20);
-  background-color: alpha(currentColor, 0.045);
-  box-shadow: 0 4px 16px alpha(#ff8fab, 0.08);
+  border: 1px solid alpha(#ff8fab, 0.24);
+  background-color: alpha(currentColor, 0.035);
+  background-image: linear-gradient(
+    150deg,
+    alpha(#ff8fab, 0.12),
+    alpha(#b8a1ff, 0.10) 55%,
+    alpha(#7bd8c0, 0.08)
+  );
+  box-shadow: 0 6px 20px alpha(#b8a1ff, 0.12);
 }
 .hero-stat-tile {
   border-radius: 14px;
@@ -393,15 +400,86 @@ paned.sidebar-paned > separator:hover {
   padding: 18px 20px;
   border: 1px solid alpha(currentColor, 0.07);
   background-color: alpha(currentColor, 0.028);
-  box-shadow: 0 4px 18px alpha(currentColor, 0.025);
+  box-shadow: 0 6px 20px alpha(currentColor, 0.03);
+}
+.detail-panel.tone-pink {
+  border-color: alpha(#ff8fab, 0.16);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#ff8fab, 0.06),
+    alpha(#ffd6e7, 0.025) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-lilac {
+  border-color: alpha(#b8a1ff, 0.18);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#b8a1ff, 0.065),
+    alpha(#e5d9ff, 0.025) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-mint {
+  border-color: alpha(#7bd8c0, 0.18);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#7bd8c0, 0.065),
+    alpha(#d5f6ec, 0.025) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-peach {
+  border-color: alpha(#ffb38a, 0.18);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#ffb38a, 0.065),
+    alpha(#ffe3d1, 0.025) 55%,
+    transparent 100%
+  );
 }
 .panel-accent {
   border-radius: 999px;
   background-image: linear-gradient(180deg, #ff8fab, #b8a1ff);
 }
+.panel-icon {
+  border-radius: 9px;
+}
+.panel-icon-pink {
+  background-color: alpha(#ff8fab, 0.18);
+  color: @gm_rose;
+}
+.panel-icon-lilac {
+  background-color: alpha(#b8a1ff, 0.20);
+  color: #6c56d9;
+}
+.panel-icon-mint {
+  background-color: alpha(#7bd8c0, 0.22);
+  color: #1f9d82;
+}
+.panel-icon-peach {
+  background-color: alpha(#ffb38a, 0.22);
+  color: #d97a45;
+}
 .panel-title {
   font-weight: 800;
-  font-size: 1.04em;
+  font-size: 1.05em;
+}
+.tag-chip {
+  font-size: 0.82em;
+  border: 1px solid alpha(currentColor, 0.05);
+}
+.tag-chip-0 {
+  background-color: alpha(#ff8fab, 0.15);
+}
+.tag-chip-1 {
+  background-color: alpha(#b8a1ff, 0.15);
+}
+.tag-chip-2 {
+  background-color: alpha(#7bd8c0, 0.16);
+}
+.tag-chip-3 {
+  background-color: alpha(#ffb38a, 0.16);
 }
 .detail-description {
   font-size: 0.96em;
@@ -412,12 +490,18 @@ paned.sidebar-paned > separator:hover {
   border: 1px solid alpha(#b8a1ff, 0.13);
   background-color: alpha(#b8a1ff, 0.07);
 }
+.detail-session-row:hover {
+  border-color: alpha(#ffb38a, 0.32);
+  background-color: alpha(#ffb38a, 0.10);
+}
 .session-dot {
   border-radius: 999px;
   background-image: linear-gradient(135deg, #ff8fab, #ffb38a);
+  box-shadow: 0 0 0 2px alpha(#ff8fab, 0.14);
 }
 .session-dot-imported {
   background-image: linear-gradient(135deg, #b8a1ff, #7bd8c0);
+  box-shadow: 0 0 0 2px alpha(#b8a1ff, 0.14);
 }
 .session-title {
   font-weight: 600;
@@ -427,6 +511,11 @@ paned.sidebar-paned > separator:hover {
   border-radius: 999px;
   padding: 2px 9px;
   background-color: alpha(#7bd8c0, 0.20);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#7bd8c0, 0.22),
+    alpha(#b8a1ff, 0.12)
+  );
   color: #1f9d82;
   font-weight: 700;
   font-size: 0.78em;
@@ -436,6 +525,9 @@ paned.sidebar-paned > separator:hover {
   border-radius: 12px;
   background-color: alpha(currentColor, 0.03);
 }
+.detail-info-row:hover {
+  background-color: alpha(currentColor, 0.055);
+}
 .detail-info-key {
   font-size: 0.78em;
   color: alpha(currentColor, 0.52);
@@ -443,20 +535,49 @@ paned.sidebar-paned > separator:hover {
 .detail-info-value {
   font-size: 0.86em;
 }
-.play-button {
+button.play-button {
   border-radius: 999px;
-  padding: 10px 30px;
+  padding: 10px 32px;
   font-weight: 700;
   font-size: 1.05em;
   min-height: 46px;
+  border: none;
+  color: #ffffff;
+  background-image: linear-gradient(135deg, #ff8fab, #b88cff);
+  box-shadow: 0 8px 22px alpha(#ff8fab, 0.40);
 }
-.play-button image {
+button.play-button:hover {
+  background-image: linear-gradient(135deg, #ff9fba, #c4a0ff);
+  box-shadow: 0 10px 26px alpha(#ff8fab, 0.50);
+}
+button.play-button:active {
+  background-image: linear-gradient(135deg, #f57a99, #a87cf5);
+}
+button.play-button:disabled {
+  opacity: 0.55;
+}
+button.play-button image {
   -gtk-icon-size: 20px;
+  color: #ffffff;
+}
+button.stop-button {
+  border-radius: 999px;
+  border: none;
+  color: #ffffff;
+  background-image: linear-gradient(135deg, #ff6b7f, #e85d8a);
+  box-shadow: 0 6px 16px alpha(#e85d8a, 0.32);
+}
+.hero .chip {
+  border: 1px solid alpha(currentColor, 0.06);
 }
 .screenshot {
   border-radius: 14px;
   box-shadow: 0 4px 14px alpha(black, 0.24);
   border: 1px solid alpha(currentColor, 0.08);
+}
+.screenshot:hover {
+  border-color: alpha(#ff8fab, 0.45);
+  box-shadow: 0 8px 22px alpha(#ff8fab, 0.24);
 }
 .character-card {
   border-radius: 18px;
@@ -468,6 +589,11 @@ paned.sidebar-paned > separator:hover {
     alpha(#e5d9ff, 0.18) 55%,
     alpha(#d5f6ec, 0.16)
   );
+  box-shadow: 0 3px 12px alpha(#b8a1ff, 0.08);
+}
+.character-card:hover {
+  border-color: alpha(#ff8fab, 0.30);
+  box-shadow: 0 8px 22px alpha(#b8a1ff, 0.16);
 }
 .character-name {
   font-weight: 800;
