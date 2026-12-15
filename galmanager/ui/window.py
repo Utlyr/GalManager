@@ -484,6 +484,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._library.refresh()
         if self._detail_page is not None:
             self._detail_page.refresh()
+        if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
+            self._stats_page.refresh()
 
     def confirm_remove(self, game: Game | None) -> None:
         if game is None:

@@ -222,6 +222,7 @@ galmanager /path/to/game.exe   # 直接打开「添加游戏」对话框
 - 是否显示 VNDB 截图、是否允许可能含敏感内容的截图
 - VNDB API Token（可选，只读查询不需要）
 - AI 锐评接口：Base URL / 模型 / API Key（支持 OpenAI、DeepSeek、Moonshot、本地 Ollama 等兼容接口）
+- PotatoVN 导入：自行填写或选择 `pvn_data.db` 路径，导入已有游戏的游玩时长与按天游玩记录（不导入库中不存在的游戏，重复导入不会重复累加）
 - 数据目录快捷打开
 
 ## Wine 小贴士

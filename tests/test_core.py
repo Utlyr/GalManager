@@ -316,7 +316,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.lib.list_games(), [])
         self.assertEqual(self.lib.recent_sessions(), [])
 
-    def test_replace_external_sessions_preserves_playtime(self):
+    def test_replace_external_sessions_is_idempotent_and_updates_delta(self):
         gid = self.lib.add_game(Game(title="Imported", exe_path="/tmp/imported.exe"))
         sid = self.lib.start_session(gid)
         with self.lib._lock:
@@ -326,9 +326,7 @@ class LibraryTests(unittest.TestCase):
             )
             self.lib._db.commit()
         self.lib.end_session(sid, 0)
-        # Offset representing historical playtime imported from PotatoVN earlier.
-        self.lib.set_playtime(gid, 7200)
-        before = self.lib.game_stats(gid)["seconds"]
+        local_seconds = self.lib.game_stats(gid)["seconds"]
         future_played = int(time.time()) + 1000
         result = self.lib.replace_external_sessions(
             gid,
@@ -336,21 +334,47 @@ class LibraryTests(unittest.TestCase):
             last_played=future_played,
         )
         self.assertEqual(result["inserted"], 2)
-        self.assertEqual(self.lib.game_stats(gid)["seconds"], before)
-        self.assertEqual(self.lib.list_games()[0].played_seconds, before)
+        self.assertEqual(result["imported_seconds"], 5400)
+        self.assertEqual(result["delta_seconds"], 5400)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], local_seconds + 5400)
         sessions = self.lib.sessions_for(gid)
         self.assertEqual(sum(1 for s in sessions if s.source == "potatovn"), 2)
         self.assertEqual(sum(1 for s in sessions if s.source == "local"), 1)
         self.assertEqual(self.lib.get_game(gid).last_played, future_played)
 
-        # Re-importing replaces old PotatoVN rows instead of duplicating them.
-        self.lib.replace_external_sessions(
+        # Re-importing the same data replaces rows instead of duplicating them.
+        same = self.lib.replace_external_sessions(
+            gid,
+            [(1700000000, 1800), (1700086400, 3600)],
+            last_played=0,
+        )
+        self.assertEqual(same["delta_seconds"], 0)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], local_seconds + 5400)
+        self.assertEqual(
+            sum(1 for s in self.lib.sessions_for(gid) if s.source == "potatovn"), 2
+        )
+
+        # Newer PotatoVN data changes total playtime by the difference only.
+        updated = self.lib.replace_external_sessions(
             gid, [(1700000000, 600)], last_played=0
         )
+        self.assertEqual(updated["delta_seconds"], 600 - 5400)
         pvn_rows = [s for s in self.lib.sessions_for(gid) if s.source == "potatovn"]
         self.assertEqual(len(pvn_rows), 1)
         self.assertEqual(pvn_rows[0].duration, 600)
-        self.assertEqual(self.lib.game_stats(gid)["seconds"], before)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], local_seconds + 600)
+
+    def test_backup_creates_readable_copy(self):
+        gid = self.lib.add_game(Game(title="Backup", exe_path="/tmp/backup.exe"))
+        self.lib.set_playtime(gid, 1234)
+        backup = self.lib.backup("test-backup")
+        self.assertTrue(backup.is_file())
+        copy = Library(backup)
+        try:
+            self.assertEqual(copy.get_game(gid).title, "Backup")
+            self.assertEqual(copy.game_stats(gid)["seconds"], 1234)
+        finally:
+            copy.close()
 
     def test_play_habits(self):
         gid = self.lib.add_game(Game(title="Habit", exe_path="/tmp/habit.exe"))
@@ -526,6 +550,152 @@ class AITests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", markup)
         self.assertNotIn("<script>", markup)
         self.assertIn("• 列表", markup)
+
+
+class PotatoVNTests(unittest.TestCase):
+    def test_invalid_database_file_is_rejected(self):
+        from galmanager import potatovn
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "not_pvn.db"
+            path.write_bytes(b"not a litedb file")
+            with self.assertRaises(potatovn.PotatoVNError):
+                potatovn.parse_pvn_database(path)
+
+    def test_daily_sessions_merge_records_and_parse_dates(self):
+        from galmanager import potatovn
+
+        records = [
+            {
+                "played_time": {"2025/5/7": 60, "2025/5/8": 30},
+                "last_play_ms": 1740000000000,
+                "play_count": 2,
+            },
+            {
+                "played_time": {"2025/5/7": 15, "2025-05-09": 5},
+                "last_play_ms": 1730000000000,
+                "play_count": 1,
+            },
+        ]
+        sessions, last_played, play_count = potatovn.daily_sessions_for(records)
+        self.assertEqual(len(sessions), 3)
+        self.assertEqual(sum(seconds for _ts, seconds in sessions), (75 + 30 + 5) * 60)
+        self.assertEqual(play_count, 3)
+        self.assertEqual(last_played, 1740000000)
+        # Sorted by date.
+        self.assertEqual([ts for ts, _s in sessions], sorted(ts for ts, _s in sessions))
+
+    def test_matching_vndb_title_folder_and_skipping_unknown(self):
+        from galmanager import potatovn
+
+        games = [
+            Game(id=1, title="白色相簿2", vndb_id="v7771", exe_path="/g/wa2/game.exe"),
+            Game(
+                id=2,
+                title="保健室的老师与沉迷吹泡泡的助手",
+                exe_path="/games/爱吹泡泡的助手/hokejyo.exe",
+            ),
+            Game(id=3, title="Summer Pockets", vndb_id="v20424", exe_path="/g/sp.exe"),
+            Game(id=4, title="甜蜜女友2+", exe_path="/g/amakano.exe"),
+        ]
+        records = [
+            {
+                "name": "WHITE ALBUM2",
+                "names": ["WHITE ALBUM2"],
+                "ids": {"vndb": "7771"},
+                "played_minutes": 540,
+            },
+            {
+                "name": "爱吹泡泡的助手",
+                "names": ["爱吹泡泡的助手"],
+                "ids": {"vndb": ""},
+                "played_minutes": 218,
+            },
+            {
+                "name": "Summer Pockets REFLECTION BLUE",
+                "names": ["Summer Pockets REFLECTION BLUE"],
+                "ids": {"vndb": "20424"},
+                "played_minutes": 87,
+            },
+            {
+                "name": "Summer Pockets Ver2.1最终版",
+                "names": ["Summer Pockets Ver2.1最终版"],
+                "ids": {"vndb": ""},
+                "played_minutes": 1394,
+            },
+            {
+                "name": "甜蜜女友 2 +",
+                "names": ["甜蜜女友 2 +"],
+                "ids": {"vndb": ""},
+                "played_minutes": 267,
+            },
+            {
+                "name": "Narcissu 10th Anniversary Anthology Project",
+                "names": ["Narcissu 10th Anniversary Anthology Project"],
+                "ids": {"vndb": ""},
+                "played_minutes": 188,
+            },
+        ]
+        matches, skipped = potatovn.match_records_to_games(games, records)
+        self.assertIn(1, matches)
+        self.assertIn(2, matches)
+        self.assertIn(4, matches)
+        self.assertEqual(len(matches[3]), 2)
+        self.assertEqual([rec["name"] for rec in skipped], [
+            "Narcissu 10th Anniversary Anthology Project"
+        ])
+
+    def test_import_records_existing_games_and_reimport_updates(self):
+        from galmanager import potatovn
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Library(Path(tmp) / "lib.db")
+            try:
+                gid = lib.add_game(
+                    Game(title="Test Game", exe_path="/tmp/test/game.exe")
+                )
+                other = lib.add_game(Game(title="Other", exe_path="/tmp/other.exe"))
+                base = {
+                    "name": "Test Game",
+                    "names": ["Test Game"],
+                    "ids": {"vndb": ""},
+                    "played_time": {"2025/1/1": 60, "2025/1/2": 30},
+                    "played_minutes": 90,
+                    "play_count": 0,
+                    "last_play_ms": 1735800000000,
+                }
+                unknown = {
+                    "name": "Missing Game",
+                    "names": ["Missing Game"],
+                    "ids": {"vndb": ""},
+                    "played_time": {"2025/1/1": 30},
+                    "played_minutes": 30,
+                    "play_count": 0,
+                    "last_play_ms": 0,
+                }
+                first = potatovn.import_pvn_records(lib, [base, unknown])
+                self.assertEqual(first["updated_games"], 1)
+                self.assertEqual(first["imported_sessions"], 2)
+                self.assertEqual(first["imported_seconds"], 5400)
+                self.assertEqual([item["name"] for item in first["skipped"]], ["Missing Game"])
+                self.assertTrue(Path(first["backup"]).is_file())
+                self.assertEqual(lib.game_stats(gid)["seconds"], 5400)
+                self.assertEqual(lib.game_stats(other)["seconds"], 0)
+                self.assertEqual(len(lib.sessions_for(gid)), 2)
+                self.assertEqual(len(lib.list_games()), 2)
+
+                updated = dict(
+                    base,
+                    played_time={"2025/1/1": 120, "2025/1/2": 30},
+                    played_minutes=150,
+                )
+                second = potatovn.import_pvn_records(lib, [updated])
+                self.assertEqual(second["delta_seconds"], 3600)
+                self.assertEqual(lib.game_stats(gid)["seconds"], 9000)
+                self.assertEqual(len(lib.sessions_for(gid)), 2)
+                self.assertEqual(second["updated_games"], 1)
+            finally:
+                lib.close()
 
 
 class LauncherTests(unittest.TestCase):

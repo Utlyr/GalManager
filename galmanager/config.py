@@ -29,6 +29,8 @@ DEFAULTS = {
     "ai_model": "gpt-4o-mini",
     "ai_api_key": "",
     "ai_roast": None,
+    # PotatoVN import
+    "potatovn_db_path": "",
     # UI
     "theme": "system",
     "grid_columns": 5,

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from gi.repository import Adw, Gtk
+from pathlib import Path
+
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import __version__
 from ..ai import DEFAULT_BASE_URL, DEFAULT_MODEL
 from ..config import THEMES, available_locales, data_dir
+from ..models import format_duration
+from ..potatovn import PotatoVNError, import_from_potatovn
 from .edit_dialog import _browse_file, _browse_folder
 from .widgets import label, open_folder, open_uri
 
@@ -125,6 +129,48 @@ class PreferencesDialog(Adw.PreferencesDialog):
         meta_group.add(self._token_row)
         page.add(meta_group)
 
+        # ---- PotatoVN import ---------------------------------------------
+        pvn_group = Adw.PreferencesGroup(title="PotatoVN 导入")
+        pvn_group.set_description(
+            "自行填写或选择 PotatoVN 的 pvn_data.db 路径，导入已有游戏的游玩时长与历史游玩记录（按天汇总）。"
+            "只会更新 GalManager 中已有的游戏，不会导入新游戏；重复导入会替换旧的 "
+            "PotatoVN 记录，不会重复累加。"
+        )
+        pvn_path = str(app.settings.get("potatovn_db_path") or "").strip()
+        self._pvn_path_row = Adw.EntryRow()
+        self._pvn_path_row.set_title("PotatoVN 数据库（pvn_data.db）")
+        self._pvn_path_row.set_text(pvn_path)
+        self._pvn_path_row.set_tooltip_text(
+            "选择 PotatoVN 的 pvn_data.db，通常位于 "
+            "AppData/Local/Packages/*PotatoVN*/LocalState/pvn_data.db"
+        )
+        pvn_browse = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        pvn_browse.set_tooltip_text("选择 pvn_data.db")
+        pvn_browse.add_css_class("flat")
+        pvn_browse.set_valign(Gtk.Align.CENTER)
+        pvn_browse.connect("clicked", lambda _b: self._choose_pvn_db())
+        self._pvn_path_row.add_suffix(pvn_browse)
+        pvn_group.add(self._pvn_path_row)
+
+        self._pvn_import_row = Adw.ActionRow()
+        self._pvn_import_row.set_title("导入游戏时间与游玩记录")
+        self._pvn_import_row.set_subtitle(
+            "更新已存在游戏的游玩时长、按天游玩记录与最后游玩时间"
+        )
+        self._pvn_button = Gtk.Button(label="开始导入")
+        self._pvn_button.add_css_class("suggested-action")
+        self._pvn_button.set_valign(Gtk.Align.CENTER)
+        self._pvn_button.connect("clicked", self._on_pvn_import)
+        self._pvn_import_row.add_suffix(self._pvn_button)
+        self._pvn_import_row.set_activatable_widget(self._pvn_button)
+        pvn_group.add(self._pvn_import_row)
+
+        self._pvn_status = label("", "tiny", "faint", wrap=True, selectable=True)
+        self._pvn_status.set_margin_start(12)
+        self._pvn_status.set_margin_top(4)
+        pvn_group.add(self._pvn_status)
+        page.add(pvn_group)
+
         # ---- AI roast ----------------------------------------------------
         ai_group = Adw.PreferencesGroup(title="AI 锐评")
         ai_group.set_description(
@@ -200,6 +246,112 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         self.add(page)
 
+    # ------------------------------------------------------------------
+    # PotatoVN import
+    # ------------------------------------------------------------------
+    def _choose_pvn_db(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("选择 PotatoVN 数据库")
+        dialog.set_modal(True)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        db_filter = Gtk.FileFilter()
+        db_filter.set_name("PotatoVN 数据库 (*.db)")
+        db_filter.add_pattern("*.db")
+        filters.append(db_filter)
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("所有文件")
+        all_filter.add_pattern("*")
+        filters.append(all_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(db_filter)
+        current = self._pvn_path_row.get_text().strip()
+        if current:
+            folder = Path(current).expanduser().parent
+            if folder.is_dir():
+                dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
+
+        def done(dlg, result) -> None:
+            try:
+                gfile = dlg.open_finish(result)
+            except GLib.Error:
+                return
+            if gfile is not None and gfile.get_path():
+                self._pvn_path_row.set_text(gfile.get_path())
+
+        dialog.open(self.app.window, None, done)
+
+    def _set_pvn_status(self, text: str, error: bool = False) -> None:
+        self._pvn_status.set_label(text)
+        self._pvn_status.remove_css_class("error")
+        self._pvn_status.remove_css_class("faint")
+        if error:
+            self._pvn_status.add_css_class("error")
+        else:
+            self._pvn_status.add_css_class("faint")
+
+    def _on_pvn_import(self, _button) -> None:
+        path = self._pvn_path_row.get_text().strip()
+        if not path:
+            self._set_pvn_status("请先选择 PotatoVN 的 pvn_data.db 文件。", error=True)
+            return
+        self._pvn_button.set_sensitive(False)
+        self._set_pvn_status("正在读取 PotatoVN 数据库并导入…")
+        try:
+            summary = import_from_potatovn(self.app.library, path)
+        except PotatoVNError as exc:
+            self._set_pvn_status(str(exc), error=True)
+            self._pvn_button.set_sensitive(True)
+            return
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            self._set_pvn_status(f"导入失败：{exc}", error=True)
+            self._pvn_button.set_sensitive(True)
+            return
+        self._pvn_button.set_sensitive(True)
+        self.app.settings.set("potatovn_db_path", path)
+        updated = int(summary.get("updated_games") or 0)
+        if updated == 0:
+            message = "没有找到可导入的现有游戏记录。"
+            skipped = summary.get("skipped") or []
+            if skipped:
+                names = "、".join(
+                    f"「{item['name']}」" for item in skipped[:5]
+                )
+                if len(skipped) > 5:
+                    names += " 等"
+                message += f"（不在库中的游戏：{names}）"
+            self._set_pvn_status(message, error=True)
+            return
+
+        lines = [
+            f"已更新 {updated} 个游戏，导入 {summary.get('imported_sessions', 0)} 条每日游玩记录"
+            f"（{format_duration(summary.get('imported_seconds', 0))}）。"
+        ]
+        delta = int(summary.get("delta_seconds") or 0)
+        if delta > 0:
+            lines.append(f"总游玩时长增加 {format_duration(delta)}。")
+        elif delta < 0:
+            lines.append(f"总游玩时长减少 {format_duration(-delta)}。")
+        else:
+            lines.append("游玩时长与此前导入的 PotatoVN 数据一致。")
+        skipped = summary.get("skipped") or []
+        if skipped:
+            names = "、".join(
+                f"「{item['name']}」({item['minutes']} 分钟)" for item in skipped[:4]
+            )
+            if len(skipped) > 4:
+                names += " 等"
+            lines.append(
+                f"跳过 {len(skipped)} 个不在库中的游戏（不会自动添加）：{names}"
+            )
+        if summary.get("backup"):
+            lines.append(f"导入前备份：{summary['backup']}")
+        self._set_pvn_status("\n".join(lines))
+        self.app.window.on_settings_changed()
+        self.app.window.toast(
+            f"PotatoVN 导入完成：更新 {updated} 个游戏，"
+            f"{summary.get('imported_sessions', 0)} 条记录"
+        )
+
     def _on_theme_selected(self, row: Adw.ComboRow, _param) -> None:
         index = row.get_selected()
         if 0 <= index < len(self._theme_keys):
@@ -225,6 +377,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 "ai_base_url": self._ai_base_row.get_text().strip() or DEFAULT_BASE_URL,
                 "ai_model": self._ai_model_row.get_text().strip() or DEFAULT_MODEL,
                 "ai_api_key": self._ai_key_row.get_text().strip(),
+                "potatovn_db_path": self._pvn_path_row.get_text().strip(),
             }
         )
         if before.get("vndb_token") != settings.get("vndb_token"):

@@ -390,6 +390,24 @@ class Library:
                 buckets[key] += int(row["duration"] or 0)
         return list(buckets.items())
 
+    def backup(self, prefix: str = "library-backup") -> Path:
+        """Write a consistent copy of the live database into backups/."""
+        backup_dir = self.path.parent / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        dest = backup_dir / f"{prefix}-{stamp}.db"
+        counter = 1
+        while dest.exists():
+            dest = backup_dir / f"{prefix}-{stamp}-{counter}.db"
+            counter += 1
+        with self._lock:
+            target = sqlite3.connect(str(dest))
+            try:
+                self._db.backup(target)
+            finally:
+                target.close()
+        return dest
+
     def replace_external_sessions(
         self,
         game_id: int,
@@ -397,11 +415,13 @@ class Library:
         source: str = "potatovn",
         last_played: int = 0,
     ) -> dict:
-        """Replace imported sessions for one game without changing total playtime.
+        """Replace imported sessions for one game, keeping other records intact.
 
-        `sessions` is a list of ``(started_at, duration_seconds)`` tuples. The
-        game's playtime_offset is adjusted so its displayed total stays equal to
-        the value before the import.
+        `sessions` is a list of ``(started_at, duration_seconds)`` tuples.
+        Rows previously imported with the same `source` are replaced, while
+        local sessions and the game's playtime_offset are left untouched. That
+        makes repeated imports idempotent and lets newer PotatoVN data update
+        the total by the difference in imported playtime.
         """
         with self._lock:
             row = self._db.execute(
@@ -409,14 +429,13 @@ class Library:
             ).fetchone()
             if row is None:
                 return {}
-            tracked = self._db.execute(
+            offset = int(row["playtime_offset"] or 0)
+            previous = self._db.execute(
                 "SELECT COALESCE(SUM(duration), 0) AS total FROM sessions "
-                "WHERE game_id = ? AND ended_at IS NOT NULL",
-                (game_id,),
+                "WHERE game_id = ? AND source = ? AND ended_at IS NOT NULL",
+                (game_id, source),
             ).fetchone()
-            target_total = max(
-                0, int(tracked["total"] or 0) + int(row["playtime_offset"] or 0)
-            )
+            previous_seconds = int(previous["total"] or 0)
             self._db.execute(
                 "DELETE FROM sessions WHERE game_id = ? AND source = ?",
                 (game_id, source),
@@ -444,23 +463,25 @@ class Library:
                 "WHERE game_id = ? AND ended_at IS NOT NULL",
                 (game_id,),
             ).fetchone()
-            new_offset = target_total - int(new_tracked["total"] or 0)
             latest_played = max(
                 int(row["last_played"] or 0),
                 int(last_played or 0),
                 latest_started,
             )
             self._db.execute(
-                "UPDATE games SET playtime_offset = ?, last_played = ? WHERE id = ?",
-                (new_offset, latest_played, game_id),
+                "UPDATE games SET last_played = ? WHERE id = ?",
+                (latest_played, game_id),
             )
             self._db.commit()
+            tracked_seconds = int(new_tracked["total"] or 0)
             return {
                 "game_id": game_id,
                 "inserted": inserted,
                 "imported_seconds": imported_seconds,
-                "total_seconds": max(0, int(new_tracked["total"] or 0) + new_offset),
-                "offset": new_offset,
+                "previous_seconds": previous_seconds,
+                "delta_seconds": imported_seconds - previous_seconds,
+                "total_seconds": max(0, tracked_seconds + offset),
+                "offset": offset,
             }
 
     def play_habits(self) -> dict:
