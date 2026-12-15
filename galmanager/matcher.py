@@ -57,6 +57,11 @@ def _similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def similarity(a: str, b: str) -> float:
+    """Public alias for title similarity used by other metadata sources."""
+    return _similarity(a, b)
+
+
 def title_variants(vn: dict) -> list[tuple[str, str]]:
     """(variant, field label) for every title VNDB knows about."""
     out: list[tuple[str, str]] = []

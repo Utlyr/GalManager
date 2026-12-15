@@ -354,6 +354,25 @@ paned.sidebar-paned > separator:hover {
   border-radius: 14px;
   box-shadow: 0 4px 14px alpha(black, 0.24);
 }
+.character-card {
+  border-radius: 18px;
+  padding: 12px;
+  border: 1px solid alpha(#b8a1ff, 0.16);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffd6e7, 0.24),
+    alpha(#e5d9ff, 0.18) 55%,
+    alpha(#d5f6ec, 0.16)
+  );
+}
+.character-name {
+  font-weight: 800;
+  font-size: 1.02em;
+}
+.character-image {
+  border-radius: 14px;
+  box-shadow: 0 4px 14px alpha(black, 0.24);
+}
 .viewer-area {
   background-color: alpha(black, 0.88);
 }

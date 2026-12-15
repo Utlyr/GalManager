@@ -2,7 +2,7 @@
 
 # GalManager
 
-**Linux 本地 Galgame 管理器 · Wine 启动 · 时长追踪 · VNDB 资料匹配 · 二次元粉彩界面**
+**Linux 本地 Galgame 管理器 · Wine 启动 · 时长追踪 · VNDB 资料匹配 · 月幕角色资料 · 二次元粉彩界面**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![GTK](https://img.shields.io/badge/GTK-4-3584E4?logo=gtk&logoColor=white)](https://www.gtk.org/)
@@ -10,9 +10,9 @@
 [![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black)](#依赖)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-一个用 GTK4 / libadwaita 编写的本地 Galgame 管理工具：管理通过 Wine 运行的本地游戏，记录每一局游玩时长，自动匹配 VNDB 资料，支持 AI 毒舌锐评与 PotatoVN 数据导入。
+一个用 GTK4 / libadwaita 编写的本地 Galgame 管理工具：管理通过 Wine 运行的本地游戏，记录每一局游玩时长，自动匹配 VNDB 资料，从月幕 Galgame 获取角色立绘与介绍，支持 AI 毒舌锐评与 PotatoVN 数据导入。
 
-[界面预览](#-界面预览) · [功能特性](#-功能特性) · [安装运行](#-安装与运行) · [使用说明](#-使用说明) · [PotatoVN 导入](#-potatovn-导入) · [AI 锐评](#-ai-锐评)
+[界面预览](#-界面预览) · [功能特性](#-功能特性) · [安装运行](#-安装与运行) · [使用说明](#-使用说明) · [月幕角色资料](#-月幕-galgame-角色资料) · [PotatoVN 导入](#-potatovn-导入) · [AI 锐评](#-ai-锐评)
 
 </div>
 
@@ -38,7 +38,8 @@
 - 通关标记：详情页、编辑窗口或右键菜单均可标记；支持「未通关 / 已通关」筛选。
 
 ### 详情与统计
-- 详情页：封面、评分、发售日、平均时长、开发商、VNDB 标签、简介、截图预览大图、逐局游玩记录、启动设置。
+- 详情页：封面、评分、发售日、平均时长、开发商、VNDB 标签、简介、截图预览大图、月幕 Galgame 角色立绘与介绍、逐局游玩记录、启动设置。
+- 角色资料：自动按游戏名 / 别名匹配月幕 Galgame 条目，展示角色立绘（可点击放大）、中文名 / 原名、主角 / 配角、CV、性别、生日与角色介绍；支持手动搜索匹配和刷新缓存。
 - 统计页：累计时长、通关率、平均每次、最长单次、最活跃星期等概览信息。
 - 近 14 天活动柱状图、游玩时长排行、最近游玩、开玩习惯、时长分布、口味标签 Top。
 - AI 锐评：支持任意 OpenAI 兼容接口，根据游戏名与游玩时长生成犀利的游戏成分锐评。
@@ -53,6 +54,10 @@
 | 游玩统计 | AI 锐评 |
 | --- | --- |
 | ![游玩统计](docs/screenshot-stats.png) | ![AI 锐评](docs/screenshot-ai-roast.png) |
+
+### 角色资料（月幕 Galgame）
+
+![角色资料](docs/screenshot-characters.png)
 
 ### 设置 · PotatoVN 导入
 
@@ -184,11 +189,24 @@ galmanager <game.exe>    # 直接打开添加游戏对话框
 - 是否显示 VNDB 截图、是否允许可能含敏感内容的截图、VNDB API Token（可选）。
 - AI 锐评：OpenAI 兼容接口地址、模型、API Key。
 - PotatoVN 导入：配置 `pvn_data.db` 路径并导入。
+- 关于页列出 VNDB 与 月幕 Galgame 数据来源及链接。
 - 数据目录快捷打开。
 
 ### 5. 快捷键
 
 `Ctrl+N` 添加游戏 · `Esc` 返回上一页 · `Ctrl+R` 刷新封面 · `F1` 关于
+
+## 🎭 月幕 Galgame 角色资料
+
+详情页的「角色」区域会自动从 [月幕 Galgame](https://www.ymgal.games) 开放 API 获取当前游戏的出场角色资料：
+
+- 自动匹配：使用游戏标题、中文名、日文原名、罗马音与别名搜索月幕档案，按名称相似度和发售年份打分，并复用已匹配的月幕游戏 ID。
+- 角色内容：立绘图片（点击可放大）、中文名 / 原名 / 别名、主角 / 配角标签、CV、性别、生日与角色介绍；长介绍可展开 / 收起。
+- 手动匹配：详情页菜单或「角色」标题栏的搜索按钮可以手动搜索并更换月幕条目；标题栏的刷新按钮可重新拉取资料。
+- 缓存与限速：角色资料按游戏缓存在本地数据库中（默认 7 天后台刷新），API 请求串行限速并缓存响应，避免频繁调用。
+- 匹配失败时会在角色区域提示，不会影响游戏库其他功能；可随时手动搜索对应条目。
+
+> 角色资料与图片来自月幕 Galgame 开放 API，仅作非商业用途，版权归原作者及月幕 Galgame 贡献者所有。
 
 ## 🥔 PotatoVN 导入
 
@@ -233,7 +251,7 @@ galmanager <game.exe>    # 直接打开添加游戏对话框
 | 设置 | `~/.local/share/galmanager/settings.json` |
 | 自动备份 | `~/.local/share/galmanager/backups/` |
 | 封面 | `~/.local/share/galmanager/covers/` |
-| 截图缓存 / VNDB 缓存 | `~/.cache/galmanager/` |
+| 截图 / 封面缩略图 / VNDB 与月幕 API 缓存 | `~/.cache/galmanager/` |
 
 移除游戏只会删除 GalManager 库中的记录，不会删除游戏文件；备份时复制 `~/.local/share/galmanager/` 目录即可。
 
@@ -249,6 +267,7 @@ galmanager/
 ├── matcher.py          # 标题规范化与相似度打分
 ├── service.py          # VNDB 匹配编排与封面处理
 ├── vndb.py             # VNDB Kana API 客户端（限速 + 缓存）
+├── ymgal.py            # 月幕 Galgame 开放 API 客户端、匹配与角色抓取
 ├── launcher.py         # Wine 启动、进程守护、心跳结算
 ├── ai.py               # OpenAI 兼容 AI 锐评客户端与提示词
 ├── potatovn.py         # PotatoVN LiteDB 解析与导入
@@ -260,6 +279,7 @@ galmanager/
     ├── stats.py        # 游玩统计与 AI 锐评
     ├── prefs.py        # 设置（含 PotatoVN 导入）
     ├── ai_dialog.py    # AI 接口配置对话框
+    ├── ymgal_dialog.py # 手动搜索月幕 Galgame 条目
     ├── add_dialog.py   # 添加游戏与自动匹配
     ├── rematch_dialog.py / edit_dialog.py / match_picker.py
     ├── widgets.py      # 圆角封面绘制、异步工具
@@ -281,8 +301,9 @@ python3 -m unittest discover -s tests -v
 ```
 
 测试覆盖：文件名清理、括号原标题识别、readme 挖掘、引擎识别、标题规范化与匹配打分、
-VNDB 数据整理、数据库迁移、会话统计与心跳恢复、Wine 启动与 locale 回退、
-OpenAI 兼容客户端与档案数据脱敏、PotatoVN 解析 / 匹配 / 重复导入与备份等。
+VNDB 数据整理、月幕 Galgame 标题匹配 / 角色抓取 / 缓存与错误回退、数据库迁移、
+会话统计与心跳恢复、Wine 启动与 locale 回退、OpenAI 兼容客户端与档案数据脱敏、
+PotatoVN 解析 / 匹配 / 重复导入与备份等。
 
 ## ⚠️ 已知限制
 
@@ -290,6 +311,8 @@ OpenAI 兼容客户端与档案数据脱敏、PotatoVN 解析 / 匹配 / 重复�
 - 时长统计以管理器在运行为前提；管理器被强杀时最多丢失约 15 秒。
 - 个别纯启动器型 exe 需要手动选择真正的游戏主程序。
 - VNDB 未收录的同人 / 个人作品需要手动填写名称。
+- 月幕 Galgame 的角色资料取决于其开放 API 收录情况；同一作品分卷 / 多版本可能对应不同档案，可在详情页手动搜索更换。
+- 首次加载某游戏的角色介绍需要逐个请求角色详情（受 API 限速影响可能需要十几秒），之后会使用本地缓存。
 - PotatoVN 数据库只提供按天汇总的游玩时长，无法还原每局精确启动时间。
 - 暂无云同步、成就与存档管理。
 
@@ -297,4 +320,5 @@ OpenAI 兼容客户端与档案数据脱敏、PotatoVN 解析 / 匹配 / 重复�
 
 - 本项目基于 [MIT License](LICENSE) 开源。
 - 游戏资料来自 [VNDB](https://vndb.org)，遵循其使用条款，仅作非商业用途；游戏资料与图片版权归原作者及 VNDB 贡献者所有。
+- 角色资料来自 **月幕 Galgame**（[https://www.ymgal.games](https://www.ymgal.games)）开放 API，仅作非商业用途；角色资料与图片版权归原作者及月幕 Galgame 贡献者所有。本项目与月幕 Galgame 官方无合作关系。
 - 感谢 GTK、libadwaita、PyGObject 与 Wine 等开源项目。

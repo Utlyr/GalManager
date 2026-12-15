@@ -83,6 +83,12 @@ def vndb_cache_dir() -> Path:
     return path
 
 
+def ymgal_cache_dir() -> Path:
+    path = cache_dir() / "ymgal"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 class Settings:
     """Small JSON-backed preference store."""
 

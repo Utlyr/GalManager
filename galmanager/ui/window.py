@@ -13,6 +13,7 @@ from .. import __version__
 from ..launcher import LaunchError
 from ..models import Game, format_duration
 from ..service import preferred_title
+from ..ymgal import merge_ymgal_into_meta
 from .add_dialog import AddGameDialog
 from .detail import GameDetailPage
 from .edit_dialog import EditGameDialog, PlaytimeDialog
@@ -170,8 +171,8 @@ class MainWindow(Adw.ApplicationWindow):
             application_icon="io.github.galmanager.GalManager",
             developer_name="GalManager 项目组",
             version=__version__,
-            comments="Linux 下的本地 galgame 管理器：Wine 启动、时长记录、VNDB 资料匹配。",
-            website="https://vndb.org",
+            comments="Linux 下的本地 galgame 管理器：Wine 启动、时长记录、VNDB 资料匹配、月幕 Galgame 角色资料。",
+            website="https://www.ymgal.games",
             license_type=Gtk.License.MIT_X11,
         )
         dialog.present(self)
@@ -300,6 +301,7 @@ class MainWindow(Adw.ApplicationWindow):
             game = self.app.library.get_game(game_id)
             if game is None:
                 return
+            meta = merge_ymgal_into_meta(game.meta, meta)
             changes: dict = {"meta_json": json.dumps(meta, ensure_ascii=False)}
             if cover_path:
                 changes["cover_path"] = cover_path
@@ -321,8 +323,13 @@ class MainWindow(Adw.ApplicationWindow):
         if game is None:
             return
         if meta is None:
+            preserved = merge_ymgal_into_meta(game.meta, {})
             self.app.library.update_game(
-                game_id, vndb_id="", meta_json="{}", cover_path="", title_source="manual"
+                game_id,
+                vndb_id="",
+                meta_json=json.dumps(preserved, ensure_ascii=False) if preserved else "{}",
+                cover_path="",
+                title_source="manual",
             )
             self._library.refresh()
             if self._detail_page is not None and self._detail_page_id == game_id:
@@ -330,9 +337,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast("已清除 VNDB 匹配信息")
             return
 
+        merged_meta = merge_ymgal_into_meta(game.meta, meta)
         changes: dict = {
             "vndb_id": meta.get("id") or "",
-            "meta_json": json.dumps(meta, ensure_ascii=False),
+            "meta_json": json.dumps(merged_meta, ensure_ascii=False),
             "title_source": "vndb",
         }
         new_title = preferred_title(meta)
@@ -364,7 +372,12 @@ class MainWindow(Adw.ApplicationWindow):
                     path = self.app.service.ensure_cover(meta)
                     if path:
                         updated += 1
-                        self.app.library.update_game(game.id, cover_path=path, meta_json=json.dumps(meta, ensure_ascii=False))
+                        merged_meta = merge_ymgal_into_meta(game.meta, meta)
+                        self.app.library.update_game(
+                            game.id,
+                            cover_path=path,
+                            meta_json=json.dumps(merged_meta, ensure_ascii=False),
+                        )
                 except Exception:
                     continue
             return updated

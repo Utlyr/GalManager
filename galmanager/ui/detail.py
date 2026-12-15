@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import re
+import time
 
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..models import Game, Session, format_clock, format_duration, format_timestamp
 from ..service import secondary_title
+from ..ymgal import (
+    block_needs_fetch,
+    fetch_ymgal_for_game,
+    fetch_ymgal_for_gid,
+)
 from .widgets import (
     CoverImage,
     ImageViewer,
@@ -18,6 +25,7 @@ from .widgets import (
     menu_button,
     open_folder,
     open_uri,
+    run_async,
 )
 
 _BBCODE = re.compile(r"\[/?(?:b|i|u|s|spoiler|quote|code|center|raw)\]", re.IGNORECASE)
@@ -53,6 +61,7 @@ class GameDetailPage(Adw.NavigationPage):
         self._stop_button: Gtk.Button | None = None
         self._fav_button: Gtk.ToggleButton | None = None
         self._done_button: Gtk.ToggleButton | None = None
+        self._ymgal_loading = False
 
         # ---- header -------------------------------------------------------
         toolbar = Adw.ToolbarView()
@@ -80,6 +89,8 @@ class GameDetailPage(Adw.NavigationPage):
                     ("编辑信息", "document-edit-symbolic", lambda: self.app.window.show_edit_dialog(self._game)),
                     ("编辑游玩时长", "document-edit-symbolic", lambda: self.app.window.show_playtime_dialog(self._game)),
                     ("切换通关状态", "object-select-symbolic", lambda: self.app.window.toggle_completed(self._game)),
+                    ("搜索月幕角色", "edit-find-symbolic", lambda: self._open_ymgal_dialog()),
+                    ("刷新月幕角色", "view-refresh-symbolic", lambda: self._start_ymgal_fetch(force=True, announce="正在刷新月幕角色…")),
                     ("重新匹配 VNDB", "edit-find-symbolic", lambda: self.app.window.show_rematch_dialog(self._game)),
                     ("打开游戏文件夹", "folder-open-symbolic", lambda: self.app.window.open_game_folder(self._game)),
                     ("移除游戏", "user-trash-symbolic", lambda: self.app.window.confirm_remove(self._game), "destructive"),
@@ -162,8 +173,10 @@ class GameDetailPage(Adw.NavigationPage):
         if tags is not None:
             self._body.append(tags)
 
+        self._body.append(self._build_characters(game))
         self._body.append(self._build_sessions())
         self._body.append(self._build_runtime_info(game))
+        self._maybe_fetch_ymgal()
         self.tick()
 
     # ------------------------------------------------------------------
@@ -427,6 +440,365 @@ class GameDetailPage(Adw.NavigationPage):
         return section
 
     # ------------------------------------------------------------------
+    # YMGalgame characters
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _ymgal_block(game: Game | None) -> dict | None:
+        if game is None:
+            return None
+        block = game.meta.get("ymgal")
+        return block if isinstance(block, dict) else None
+
+    def _maybe_fetch_ymgal(self) -> None:
+        if self._game is None or self._ymgal_loading:
+            return
+        if block_needs_fetch(self._ymgal_block(self._game)):
+            self._start_ymgal_fetch(force=False, rebuild=False)
+
+    def _start_ymgal_fetch(
+        self,
+        force: bool = False,
+        gid: str | None = None,
+        announce: str = "",
+        rebuild: bool = True,
+    ) -> None:
+        if self._game is None or self._ymgal_loading:
+            return
+        game_snapshot = self._game
+        game_id = self.game_id
+        self._ymgal_loading = True
+        if announce and self.app.window is not None:
+            self.app.window.toast(announce)
+        if rebuild:
+            self._rebuild()
+
+        def work():
+            if gid:
+                return fetch_ymgal_for_gid(
+                    self.app.ymgal,
+                    gid,
+                    title_hint=game_snapshot.display_title,
+                    force=force,
+                )
+            return fetch_ymgal_for_game(self.app.ymgal, game_snapshot, force=force)
+
+        def save_block(result: dict) -> Game | None:
+            fresh = self.app.library.get_game(game_id)
+            if fresh is None:
+                return None
+            meta = dict(fresh.meta)
+            meta["ymgal"] = result
+            self.app.library.update_game(
+                game_id, meta_json=json.dumps(meta, ensure_ascii=False)
+            )
+            return self.app.library.get_game(game_id)
+
+        def done(result: dict) -> None:
+            self._ymgal_loading = False
+            fresh = save_block(result)
+            if fresh is not None:
+                self._game = fresh
+            if self.app.window is not None and isinstance(result, dict):
+                error = result.get("error") or ""
+                if error:
+                    self.app.window.toast(f"月幕角色资料：{error}", 5)
+                elif announce:
+                    count = len(result.get("characters") or [])
+                    self.app.window.toast(f"月幕角色资料已更新（{count} 位角色）")
+            if self.get_root() is not None:
+                self.refresh()
+
+        def failed(exc: BaseException) -> None:
+            self._ymgal_loading = False
+            existing = self._ymgal_block(self.app.library.get_game(game_id))
+            if not (isinstance(existing, dict) and existing.get("status") == "ok"):
+                save_block(
+                    {
+                        "status": "error",
+                        "gid": "",
+                        "url": "",
+                        "fetched_at": int(time.time()),
+                        "error": str(exc),
+                        "characters": [],
+                    }
+                )
+            if self.app.window is not None:
+                self.app.window.toast(f"月幕角色资料：{exc}", 5)
+            if self.get_root() is not None:
+                self.refresh()
+
+        run_async(work, done, failed)
+
+    def _open_ymgal_dialog(self) -> None:
+        if self._game is None:
+            return
+        from .ymgal_dialog import YmgalMatchDialog
+
+        YmgalMatchDialog(
+            self.app,
+            self._game,
+            lambda gid: self._start_ymgal_fetch(
+                force=True, gid=gid, announce="正在加载月幕角色资料…"
+            ),
+        ).present(self.app.window)
+
+    def _build_characters(self, game: Game) -> Gtk.Widget:
+        block = self._ymgal_block(game)
+        characters = []
+        if block and isinstance(block.get("characters"), list):
+            characters = [c for c in block["characters"] if isinstance(c, dict)]
+
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        title = label("角色", "section-title")
+        header.append(title)
+        if block and block.get("gid") and characters:
+            source_text = f"月幕 Galgame · {len(characters)} 位角色"
+        else:
+            source_text = "月幕 Galgame"
+        source_label = label(source_text, "small", "faint")
+        source_label.set_valign(Gtk.Align.CENTER)
+        header.append(source_label)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        search_btn = Gtk.Button.new_from_icon_name("edit-find-symbolic")
+        search_btn.set_tooltip_text("搜索 / 更换月幕匹配")
+        search_btn.add_css_class("flat")
+        search_btn.set_valign(Gtk.Align.CENTER)
+        search_btn.connect("clicked", lambda _b: self._open_ymgal_dialog())
+        header.append(search_btn)
+
+        refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        refresh_btn.set_tooltip_text("刷新月幕角色资料")
+        refresh_btn.add_css_class("flat")
+        refresh_btn.set_valign(Gtk.Align.CENTER)
+        refresh_btn.set_sensitive(not self._ymgal_loading)
+        refresh_btn.connect(
+            "clicked",
+            lambda _b: self._start_ymgal_fetch(
+                force=True, announce="正在刷新月幕角色…"
+            ),
+        )
+        header.append(refresh_btn)
+
+        if block and block.get("gid") and block.get("status") == "ok":
+            link_btn = Gtk.Button.new_from_icon_name("go-next-symbolic")
+            link_btn.set_tooltip_text("在月幕 Galgame 查看该游戏")
+            link_btn.add_css_class("flat")
+            link_btn.set_valign(Gtk.Align.CENTER)
+            link_url = block.get("url") or f"https://www.ymgal.games/GA{block['gid']}"
+            link_btn.connect("clicked", lambda _b, url=link_url: open_uri(url))
+            header.append(link_btn)
+
+        section.append(header)
+
+        if self._ymgal_loading and characters:
+            busy_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            spinner = Adw.Spinner()
+            spinner.set_size_request(14, 14)
+            busy_row.append(spinner)
+            busy_row.append(label("正在更新月幕角色资料…", "tiny", "faint"))
+            section.append(busy_row)
+        elif isinstance(block, dict) and block.get("refresh_error"):
+            warning = label(
+                f"⚠ 刷新失败，当前显示的是缓存资料：{block.get('error') or ''}",
+                "warning-label",
+                "small",
+                wrap=True,
+            )
+            section.append(warning)
+
+        if characters:
+            grid = Gtk.Grid()
+            grid.set_column_spacing(12)
+            grid.set_row_spacing(12)
+            grid.set_column_homogeneous(True)
+            for index, character in enumerate(characters):
+                card = self._build_character_card(character)
+                grid.attach(card, index % 2, index // 2, 1, 1)
+            section.append(grid)
+            return section
+
+        if self._ymgal_loading or block_needs_fetch(block):
+            loading_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            spinner = Adw.Spinner()
+            spinner.set_size_request(16, 16)
+            loading_row.append(spinner)
+            loading_row.append(
+                label("正在从月幕 Galgame 加载角色资料…", "small", "dim")
+            )
+            section.append(loading_row)
+            return section
+
+        if isinstance(block, dict) and block.get("status") == "not_found":
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(
+                label(
+                    "月幕 Galgame 暂未收录或未匹配到这款游戏，可以手动搜索对应条目。",
+                    "small",
+                    "dim",
+                    wrap=True,
+                )
+            )
+            row.get_first_child().set_hexpand(True)
+            search = Gtk.Button(label="搜索月幕")
+            search.set_valign(Gtk.Align.CENTER)
+            search.connect("clicked", lambda _b: self._open_ymgal_dialog())
+            row.append(search)
+            section.append(row)
+            return section
+
+        if isinstance(block, dict) and block.get("status") == "error":
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            error_label = label(
+                f"月幕资料加载失败：{block.get('error') or '未知错误'}",
+                "warning-label",
+                "small",
+                wrap=True,
+            )
+            error_label.set_hexpand(True)
+            row.append(error_label)
+            retry = Gtk.Button(label="重试")
+            retry.set_valign(Gtk.Align.CENTER)
+            retry.connect(
+                "clicked",
+                lambda _b: self._start_ymgal_fetch(
+                    force=True, announce="正在重试月幕角色…"
+                ),
+            )
+            row.append(retry)
+            section.append(row)
+            return section
+
+        section.append(label("月幕条目暂无角色资料。", "small", "faint"))
+        return section
+
+    def _build_character_card(self, character: dict) -> Gtk.Widget:
+        name = str(character.get("chineseName") or character.get("name") or "未知角色")
+        original = str(character.get("name") or "")
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        card.add_css_class("character-card")
+        card.set_hexpand(True)
+
+        portrait = CoverImage(
+            112,
+            148,
+            14,
+            seed=str(character.get("cid") or name),
+            css_class="character-image",
+        )
+        portrait.set_valign(Gtk.Align.START)
+        holder = Gtk.Box()
+        holder.set_valign(Gtk.Align.START)
+        overlay = Gtk.Overlay()
+        overlay.set_child(portrait)
+        image_url = str(character.get("image") or "")
+        if image_url:
+            def deliver(texture, target=portrait) -> None:
+                if texture is not None:
+                    target.set_texture(texture)
+
+            self.app.ensure_image(image_url, deliver)
+        else:
+            glyph = Gtk.Label(label=name[:1])
+            glyph.add_css_class("title-xl")
+            glyph.set_opacity(0.45)
+            glyph.set_halign(Gtk.Align.CENTER)
+            glyph.set_valign(Gtk.Align.CENTER)
+            overlay.add_overlay(glyph)
+        make_clickable(
+            overlay,
+            lambda p=portrait, n=name: self._show_image(
+                p.get_texture(), n, "月幕 Galgame 角色"
+            ),
+            tooltip="点击查看角色大图",
+        )
+        holder.append(overlay)
+        card.append(holder)
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        text_box.set_hexpand(True)
+        text_box.append(
+            label(name, "character-name", wrap=True, selectable=True)
+        )
+        if original and original != name:
+            text_box.append(label(original, "small", "dim", wrap=True, selectable=True))
+        aliases = [
+            str(alias)
+            for alias in (character.get("aliases") or [])
+            if isinstance(alias, str) and alias.strip() and alias not in (name, original)
+        ]
+        if aliases:
+            alias_text = "别名：" + " / ".join(aliases[:4])
+            alias_label = label(alias_text, "tiny", "faint", wrap=True, lines=1)
+            alias_label.set_tooltip_text(alias_text)
+            text_box.append(alias_label)
+
+        chips = Adw.WrapBox()
+        chips.set_child_spacing(6)
+        chips.set_line_spacing(6)
+        has_chip = False
+        position = character.get("position") or 0
+        if position == 1:
+            chips.append(chip("主角", "chip-accent"))
+            has_chip = True
+        elif position == 2:
+            chips.append(chip("配角", "chip-ghost"))
+            has_chip = True
+        cv_name = str(character.get("cvName") or "")
+        if cv_name:
+            chips.append(chip(f"CV {cv_name}"))
+            has_chip = True
+        gender = str(character.get("gender") or "")
+        if gender in ("男", "女"):
+            chips.append(chip(gender))
+            has_chip = True
+        birthday = str(character.get("birthday") or "")
+        if birthday:
+            chips.append(chip(f"生日 {birthday}"))
+            has_chip = True
+        if has_chip:
+            text_box.append(chips)
+
+        introduction = str(character.get("introduction") or "")
+        if introduction:
+            intro_label = label(introduction, "small", wrap=True, selectable=True)
+            long_enough = len(introduction) > 180 or introduction.count("\n") >= 4
+            if long_enough:
+                intro_label.set_lines(5)
+                intro_label.set_ellipsize(Pango.EllipsizeMode.END)
+            text_box.append(intro_label)
+            if long_enough:
+                toggle = Gtk.Button(label="展开介绍")
+                toggle.add_css_class("flat")
+                toggle.add_css_class("tiny")
+                toggle.set_halign(Gtk.Align.START)
+                state = {"expanded": False}
+
+                def on_toggle(
+                    button, lbl=intro_label, st=state
+                ) -> None:
+                    st["expanded"] = not st["expanded"]
+                    if st["expanded"]:
+                        lbl.set_lines(-1)
+                        lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
+                        button.set_label("收起介绍")
+                    else:
+                        lbl.set_lines(5)
+                        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                        button.set_label("展开介绍")
+
+                toggle.connect("clicked", on_toggle)
+                text_box.append(toggle)
+        else:
+            text_box.append(label("暂无角色介绍", "small", "faint"))
+
+        card.append(text_box)
+        return card
+
+    # ------------------------------------------------------------------
     def _build_sessions(self) -> Gtk.Widget:
         group = Adw.PreferencesGroup(title="游玩记录")
         if not self._sessions:
@@ -506,6 +878,27 @@ class GameDetailPage(Adw.NavigationPage):
             open_button.add_css_class("flat")
             open_button.set_valign(Gtk.Align.CENTER)
             open_button.connect("clicked", lambda _b, url=game.vndb_url: open_uri(url))
+            link_row.add_suffix(open_button)
+            link_row.set_activatable_widget(open_button)
+            group.add(link_row)
+
+        ymgal_block = self._ymgal_block(game)
+        if (
+            isinstance(ymgal_block, dict)
+            and ymgal_block.get("gid")
+            and ymgal_block.get("status") == "ok"
+        ):
+            ymgal_url = ymgal_block.get("url") or (
+                f"https://www.ymgal.games/GA{ymgal_block['gid']}"
+            )
+            link_row = Adw.ActionRow()
+            link_row.set_title("月幕 Galgame 页面")
+            link_row.set_subtitle(ymgal_url)
+            open_button = Gtk.Button.new_from_icon_name("go-next-symbolic")
+            open_button.set_tooltip_text("在浏览器中打开")
+            open_button.add_css_class("flat")
+            open_button.set_valign(Gtk.Align.CENTER)
+            open_button.connect("clicked", lambda _b, url=ymgal_url: open_uri(url))
             link_row.add_suffix(open_button)
             link_row.set_activatable_widget(open_button)
             group.add(link_row)

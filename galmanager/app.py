@@ -26,6 +26,7 @@ from .ui.widgets import (
     setup_css,
 )
 from .vndb import VNDBClient, download_image
+from .ymgal import YmgalClient
 
 _REQUIRED_ICONS = (
     "starred-symbolic",
@@ -43,6 +44,7 @@ class GalApp(Adw.Application):
         self.library = Library(db_path())
         self.client = VNDBClient(token=str(self.settings.get("vndb_token") or ""))
         self.service = MatchService(self.client)
+        self.ymgal = YmgalClient()
         self.launcher = Launcher(self.library, self.settings)
         self.window = None
         self.texture_cache: dict[str, tuple[int, Gdk.Texture]] = {}
