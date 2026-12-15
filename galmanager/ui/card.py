@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from gi.repository import Gdk, Gtk
 
 from ..models import Game, format_clock
@@ -33,7 +35,9 @@ class GameCard(Gtk.Box):
         self.app = app
         self.game = game
         self._texture = None
+        self._alive = True
         self._on_activate = on_activate
+        self.connect("destroy", self._on_destroy)
         self.set_focusable(True)
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
@@ -146,9 +150,19 @@ class GameCard(Gtk.Box):
     def _load_cover(self) -> None:
         path = self.game.cover_path
         if path:
-            texture = self.app.cover_texture(path)
+            def deliver_thumb(texture) -> None:
+                if texture is not None:
+                    self._apply_texture(texture)
+
+            texture = self.app.cover_thumbnail(path, deliver_thumb)
             if texture is not None:
                 self._apply_texture(texture)
+                return
+            # The thumbnail is being decoded in the background; do not fall
+            # back to a synchronous full-size decode on the UI thread.
+            if os.path.isfile(path):
+                return
+            if not self.game.vndb_id:
                 return
         if self.game.vndb_id:
             # Cover not cached yet: fetch once in the background.
@@ -159,9 +173,14 @@ class GameCard(Gtk.Box):
             self.app.ensure_cover(self.game.meta, deliver)
 
     def _apply_texture(self, texture: Gdk.Texture) -> None:
+        if not self._alive:
+            return
         self._texture = texture
         self._cover.set_texture(texture)
         self._glyph.set_visible(False)
+
+    def _on_destroy(self, *_args) -> None:
+        self._alive = False
 
     # ------------------------------------------------------------------
     def update_running(self) -> None:

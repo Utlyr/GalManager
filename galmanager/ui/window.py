@@ -369,7 +369,7 @@ class MainWindow(Adw.ApplicationWindow):
             return updated
 
         def done(updated: int) -> None:
-            self.app.texture_cache.clear()
+            self.app.clear_image_caches()
             self._library.refresh()
             if self._detail_page is not None:
                 self._detail_page.refresh()

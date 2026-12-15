@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
@@ -13,7 +14,15 @@ from .config import Settings, db_path, screenshots_dir
 from .db import Library
 from .launcher import Launcher
 from .service import MatchService
-from .ui.widgets import file_texture, run_async, setup_css
+from .ui.widgets import (
+    CARD_THUMB_HEIGHT,
+    CARD_THUMB_WIDTH,
+    file_texture,
+    pixbuf_to_texture,
+    run_async,
+    scaled_pixbuf,
+    setup_css,
+)
 from .vndb import VNDBClient, download_image
 
 _REQUIRED_ICONS = (
@@ -35,6 +44,13 @@ class GalApp(Adw.Application):
         self.launcher = Launcher(self.library, self.settings)
         self.window = None
         self.texture_cache: dict[str, tuple[int, Gdk.Texture]] = {}
+        self.thumb_cache: dict[str, tuple[int, Gdk.Texture]] = {}
+        self._thumb_inflight: set[str] = set()
+        self._thumb_waiters: dict[str, list] = {}
+        self._thumb_bad: dict[str, int] = {}
+        self._thumb_pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="cover-thumb"
+        )
         self._cover_inflight: set[str] = set()
         self._cover_waiters: dict[str, list] = {}
         self._image_inflight: set[str] = set()
@@ -137,6 +153,92 @@ class GalApp(Adw.Application):
         if texture is not None:
             self.texture_cache[path] = (stamp, texture)
         return texture
+
+    def cover_thumbnail(self, path: str, callback=None) -> Gdk.Texture | None:
+        """Return a small preloaded cover texture without blocking the UI.
+
+        If the thumbnail is not ready yet, schedule decoding on the image
+        worker pool and invoke `callback(texture)` on the GTK main thread once
+        it is available.
+        """
+        if not path:
+            return None
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+        cached = self.thumb_cache.get(path)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        if self._thumb_bad.get(path) == stamp:
+            return None
+
+        if path in self._thumb_inflight:
+            if callback is not None:
+                self._thumb_waiters.setdefault(path, []).append(callback)
+            return None
+
+        self._thumb_inflight.add(path)
+        if callback is not None:
+            self._thumb_waiters.setdefault(path, []).append(callback)
+
+        def work():
+            return scaled_pixbuf(path, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT)
+
+        def done(pixbuf) -> None:
+            self._thumb_inflight.discard(path)
+            texture = pixbuf_to_texture(pixbuf) if pixbuf is not None else None
+            if texture is not None:
+                try:
+                    current = os.stat(path).st_mtime_ns
+                except OSError:
+                    current = stamp
+                # Only cache when the file did not change while decoding.
+                if current == stamp:
+                    self.thumb_cache[path] = (stamp, texture)
+            else:
+                self._thumb_bad[path] = stamp
+            self._dispatch_thumb_waiters(path, texture)
+
+        def failed(_exc) -> None:
+            self._thumb_inflight.discard(path)
+            self._thumb_bad[path] = stamp
+            self._dispatch_thumb_waiters(path, None)
+
+        future = self._thumb_pool.submit(work)
+
+        def on_done(fut) -> None:
+            try:
+                result = fut.result()
+            except BaseException as exc:  # noqa: BLE001 - forwarded to the UI
+                GLib.idle_add(lambda: (failed(exc), False)[1])
+            else:
+                GLib.idle_add(lambda: (done(result), False)[1])
+
+        future.add_done_callback(on_done)
+        return None
+
+    def _dispatch_thumb_waiters(self, path: str, texture) -> None:
+        waiters = self._thumb_waiters.pop(path, [])
+        for cb in waiters:
+            try:
+                cb(texture)
+            except Exception:
+                pass
+
+    def preload_covers(self, paths) -> None:
+        """Queue cover thumbnails for background decoding, in display order."""
+        seen: set[str] = set()
+        for path in paths:
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            self.cover_thumbnail(path)
+
+    def clear_image_caches(self) -> None:
+        self.texture_cache.clear()
+        self.thumb_cache.clear()
+        self._thumb_bad.clear()
 
     def ensure_cover(self, meta: dict, callback) -> None:
         """Load the cached cover for a VNDB record, downloading it if needed."""

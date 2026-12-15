@@ -7,11 +7,18 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk, Pango
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Graphene, Gsk, Gtk, Pango
 
 from . import UI_DIR
 
 _SENTINEL = object()
+
+# Thumbnail size used by library cards (2x the on-screen 150x210 cover).
+CARD_THUMB_WIDTH = 300
+CARD_THUMB_HEIGHT = 420
 
 
 # ---------------------------------------------------------------------------
@@ -49,6 +56,46 @@ def file_texture(path: str | Path) -> Gdk.Texture | None:
         return Gdk.Texture.new_from_filename(str(path))
     except (GLib.Error, TypeError, ValueError):
         return None
+
+
+def scaled_pixbuf(
+    path: str | Path, max_width: int, max_height: int
+) -> GdkPixbuf.Pixbuf | None:
+    """Decode and downscale an image off the GTK main thread."""
+    try:
+        return GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            str(path), max_width, max_height, True
+        )
+    except (GLib.Error, TypeError, ValueError):
+        return None
+
+
+def pixbuf_to_texture(pixbuf: GdkPixbuf.Pixbuf | None) -> Gdk.Texture | None:
+    """Turn an already-decoded pixbuf into a GDK texture without re-decoding."""
+    if pixbuf is None:
+        return None
+    try:
+        width = pixbuf.get_width()
+        height = pixbuf.get_height()
+        pixels = pixbuf.get_pixels()
+        if pixbuf.get_n_channels() == 3:
+            fmt = Gdk.MemoryFormat.R8G8B8
+        elif pixbuf.get_has_alpha():
+            fmt = Gdk.MemoryFormat.R8G8B8A8
+        else:
+            fmt = Gdk.MemoryFormat.R8G8B8X8
+        return Gdk.MemoryTexture.new(
+            width,
+            height,
+            fmt,
+            GLib.Bytes.new(pixels),
+            pixbuf.get_rowstride(),
+        )
+    except Exception:
+        try:
+            return Gdk.Texture.new_for_pixbuf(pixbuf)
+        except Exception:
+            return None
 
 
 def hash_color(seed: str) -> Gdk.RGBA:

@@ -371,6 +371,9 @@ class LibraryPage(Adw.NavigationPage):
         self._apply_grid_metrics(columns)
         clear_container(self._grid)
         self._cards.clear()
+        # Start decoding the visible covers in the background before the
+        # cards are built, so the GTK main thread never decodes images.
+        self.app.preload_covers(game.cover_path for game in visible)
 
         for index, game in enumerate(visible):
             card = GameCard(self.app, game, on_activate=lambda gid=game.id: self.app.window.show_detail(gid))
