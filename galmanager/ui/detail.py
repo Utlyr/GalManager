@@ -765,34 +765,29 @@ class GameDetailPage(Adw.NavigationPage):
 
         introduction = str(character.get("introduction") or "")
         if introduction:
-            intro_label = label(introduction, "small", wrap=True, selectable=True)
+            intro_label = label(
+                introduction, "small", "character-intro", wrap=True
+            )
             long_enough = len(introduction) > 180 or introduction.count("\n") >= 4
             if long_enough:
+                intro_label.add_css_class("character-intro-toggle")
                 intro_label.set_lines(5)
                 intro_label.set_ellipsize(Pango.EllipsizeMode.END)
-            text_box.append(intro_label)
-            if long_enough:
-                toggle = Gtk.Button(label="展开介绍")
-                toggle.add_css_class("flat")
-                toggle.add_css_class("tiny")
-                toggle.set_halign(Gtk.Align.START)
                 state = {"expanded": False}
 
-                def on_toggle(
-                    button, lbl=intro_label, st=state
-                ) -> None:
+                def toggle_intro(lbl=intro_label, st=state) -> None:
                     st["expanded"] = not st["expanded"]
                     if st["expanded"]:
                         lbl.set_lines(-1)
                         lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
-                        button.set_label("收起介绍")
+                        lbl.set_tooltip_text("点击收起介绍")
                     else:
                         lbl.set_lines(5)
                         lbl.set_ellipsize(Pango.EllipsizeMode.END)
-                        button.set_label("展开介绍")
+                        lbl.set_tooltip_text("点击展开介绍")
 
-                toggle.connect("clicked", on_toggle)
-                text_box.append(toggle)
+                make_clickable(intro_label, toggle_intro, tooltip="点击展开介绍")
+            text_box.append(intro_label)
         else:
             text_box.append(label("暂无角色介绍", "small", "faint"))
 

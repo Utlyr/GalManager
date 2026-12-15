@@ -373,6 +373,13 @@ paned.sidebar-paned > separator:hover {
   border-radius: 14px;
   box-shadow: 0 4px 14px alpha(black, 0.24);
 }
+.character-intro {
+  border-radius: 10px;
+  padding: 4px 6px;
+}
+.character-intro-toggle:hover {
+  background-color: alpha(#b8a1ff, 0.12);
+}
 .viewer-area {
   background-color: alpha(black, 0.88);
 }
