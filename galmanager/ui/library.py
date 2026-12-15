@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from gi.repository import Adw, Gdk, Gio, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from ..models import Game, format_duration
 from .card import GameCard, short_playtime
@@ -33,6 +33,11 @@ OVERVIEW_TILES: list[tuple[str, str, str, str]] = [
 ]
 
 WHEEL_STEP_PX = 120.0
+
+SIDEBAR_DEFAULT_WIDTH = 200
+SIDEBAR_MIN_WIDTH = 160
+SIDEBAR_MAX_WIDTH = 420
+SIDEBAR_SAVE_DELAY_MS = 180
 
 
 class _SmoothWheelScroller:
@@ -119,6 +124,8 @@ class LibraryPage(Adw.NavigationPage):
         self._category = "all"
         self._nav_buttons: dict[str, Gtk.Button] = {}
         self._overview_values: dict[str, Gtk.Label] = {}
+        self._sidebar_paned: Gtk.Paned | None = None
+        self._sidebar_save_source = 0
 
         # ---- top header (only above the main area) ----------------------
         header = Adw.HeaderBar()
@@ -228,14 +235,64 @@ class LibraryPage(Adw.NavigationPage):
         self._toolbar.set_content(main_content)
         self._toolbar.set_hexpand(True)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        root.add_css_class("library-root")
-        root.append(self._build_sidebar())
-        root.append(self._toolbar)
-        self.set_child(root)
+        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        paned.add_css_class("library-root")
+        paned.add_css_class("sidebar-paned")
+        paned.set_wide_handle(True)
+        paned.set_resize_start_child(False)
+        paned.set_shrink_start_child(False)
+        paned.set_resize_end_child(True)
+        paned.set_shrink_end_child(False)
+        paned.set_start_child(self._build_sidebar())
+        paned.set_end_child(self._toolbar)
+        paned.set_position(self._saved_sidebar_width())
+        paned.connect("notify::position", self._on_sidebar_position_changed)
+        self._sidebar_paned = paned
+        self.set_child(paned)
 
         self._restore_prefs()
         self.refresh()
+
+    # ------------------------------------------------------------------
+    # resizable sidebar
+    # ------------------------------------------------------------------
+    def _saved_sidebar_width(self) -> int:
+        try:
+            width = int(self.app.settings.get("sidebar_width") or SIDEBAR_DEFAULT_WIDTH)
+        except (TypeError, ValueError):
+            width = SIDEBAR_DEFAULT_WIDTH
+        return max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_MAX_WIDTH, width))
+
+    def _on_sidebar_position_changed(self, paned: Gtk.Paned, _pspec) -> None:
+        position = paned.get_position()
+        clamped = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_MAX_WIDTH, position))
+        if clamped != position:
+            paned.set_position(clamped)
+            return
+        if self._sidebar_save_source:
+            GLib.source_remove(self._sidebar_save_source)
+        self._sidebar_save_source = GLib.timeout_add(
+            SIDEBAR_SAVE_DELAY_MS, self._save_sidebar_width
+        )
+
+    def _save_sidebar_width(self) -> bool:
+        self._sidebar_save_source = 0
+        if self._sidebar_paned is None:
+            return False
+        width = max(
+            SIDEBAR_MIN_WIDTH,
+            min(SIDEBAR_MAX_WIDTH, self._sidebar_paned.get_position()),
+        )
+        if self.app.settings.get("sidebar_width") != width:
+            self.app.settings.set("sidebar_width", width)
+        return False
+
+    def flush_prefs(self) -> None:
+        """Persist a pending sidebar width before the window closes."""
+        if self._sidebar_save_source:
+            GLib.source_remove(self._sidebar_save_source)
+            self._sidebar_save_source = 0
+        self._save_sidebar_width()
 
     # ------------------------------------------------------------------
     # sidebar
@@ -243,7 +300,7 @@ class LibraryPage(Adw.NavigationPage):
     def _build_sidebar(self) -> Gtk.Widget:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         sidebar.add_css_class("sidebar")
-        sidebar.set_size_request(196, -1)
+        sidebar.set_size_request(SIDEBAR_MIN_WIDTH, -1)
 
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         brand.set_margin_top(18)
@@ -312,6 +369,7 @@ class LibraryPage(Adw.NavigationPage):
         summary_caption.add_css_class("dim")
         summary.append(summary_caption)
         self._sidebar_summary = Gtk.Label(label="0 分钟", xalign=0.0)
+        self._sidebar_summary.set_wrap(True)
         self._sidebar_summary.add_css_class("sidebar-total")
         summary.append(self._sidebar_summary)
         sidebar.append(summary)

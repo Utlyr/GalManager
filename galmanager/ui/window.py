@@ -528,6 +528,7 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def _on_close_request(self, *_args) -> bool:
+        self._library.flush_prefs()
         self.app.settings.update(
             {"window_width": self.get_width(), "window_height": self.get_height()}
         )

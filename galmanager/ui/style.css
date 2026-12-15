@@ -20,6 +20,18 @@ window.gm-window {
 .library-root {
   background: transparent;
 }
+/* Draggable divider between the sidebar and the library area. */
+paned.sidebar-paned > separator {
+  min-width: 5px;
+  background-color: alpha(#ff8fab, 0.20);
+  background-image: none;
+  border-radius: 999px;
+  margin-top: 10px;
+  margin-bottom: 10px;
+}
+paned.sidebar-paned > separator:hover {
+  background-color: alpha(#ff8fab, 0.55);
+}
 
 /* ---- sidebar ---------------------------------------------------- */
 .sidebar {

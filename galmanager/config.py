@@ -27,6 +27,7 @@ DEFAULTS = {
     # UI
     "theme": "system",
     "grid_columns": 5,
+    "sidebar_width": 200,
     "window_width": 1180,
     "window_height": 800,
 }
