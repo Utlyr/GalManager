@@ -104,6 +104,7 @@ class Session:
     ended_at: int | None = None
     duration: int = 0
     exit_code: int | None = None
+    source: str = "local"
 
 
 def _stem(path: str) -> str:

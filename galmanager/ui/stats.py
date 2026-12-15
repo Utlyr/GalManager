@@ -652,9 +652,13 @@ class StatsPage(Adw.NavigationPage):
             left.set_valign(Gtk.Align.CENTER)
             display_title = game.display_title if game is not None else title
             left.append(label(display_title, "card-title", lines=1, max_chars=42))
-            start = format_timestamp(session.started_at, "%Y-%m-%d %H:%M")
-            end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
-            left.append(label(f"{start} → {end}", "tiny", "dim"))
+            if session.source == "potatovn":
+                when = f"{format_timestamp(session.started_at, '%Y-%m-%d')} · PotatoVN 日汇总"
+            else:
+                start = format_timestamp(session.started_at, "%Y-%m-%d %H:%M")
+                end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
+                when = f"{start} → {end}"
+            left.append(label(when, "tiny", "dim"))
             row.append(left)
             duration = label(format_duration(session.duration), "dim")
             duration.set_valign(Gtk.Align.CENTER)

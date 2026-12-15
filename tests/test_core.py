@@ -316,6 +316,42 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.lib.list_games(), [])
         self.assertEqual(self.lib.recent_sessions(), [])
 
+    def test_replace_external_sessions_preserves_playtime(self):
+        gid = self.lib.add_game(Game(title="Imported", exe_path="/tmp/imported.exe"))
+        sid = self.lib.start_session(gid)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?",
+                (int(time.time()) - 60, sid),
+            )
+            self.lib._db.commit()
+        self.lib.end_session(sid, 0)
+        # Offset representing historical playtime imported from PotatoVN earlier.
+        self.lib.set_playtime(gid, 7200)
+        before = self.lib.game_stats(gid)["seconds"]
+        future_played = int(time.time()) + 1000
+        result = self.lib.replace_external_sessions(
+            gid,
+            [(1700000000, 1800), (1700086400, 3600)],
+            last_played=future_played,
+        )
+        self.assertEqual(result["inserted"], 2)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], before)
+        self.assertEqual(self.lib.list_games()[0].played_seconds, before)
+        sessions = self.lib.sessions_for(gid)
+        self.assertEqual(sum(1 for s in sessions if s.source == "potatovn"), 2)
+        self.assertEqual(sum(1 for s in sessions if s.source == "local"), 1)
+        self.assertEqual(self.lib.get_game(gid).last_played, future_played)
+
+        # Re-importing replaces old PotatoVN rows instead of duplicating them.
+        self.lib.replace_external_sessions(
+            gid, [(1700000000, 600)], last_played=0
+        )
+        pvn_rows = [s for s in self.lib.sessions_for(gid) if s.source == "potatovn"]
+        self.assertEqual(len(pvn_rows), 1)
+        self.assertEqual(pvn_rows[0].duration, 600)
+        self.assertEqual(self.lib.game_stats(gid)["seconds"], before)
+
     def test_play_habits(self):
         gid = self.lib.add_game(Game(title="Habit", exe_path="/tmp/habit.exe"))
         ts = int(time.time()) - 7200

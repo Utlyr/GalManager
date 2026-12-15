@@ -438,10 +438,16 @@ class GameDetailPage(Adw.NavigationPage):
 
         for session in self._sessions:
             row = Adw.ActionRow()
-            row.set_title(format_timestamp(session.started_at, "%Y-%m-%d %H:%M"))
-            start = format_timestamp(session.started_at, "%H:%M")
-            end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
-            row.set_subtitle(f"{start} → {end}")
+            if session.source == "potatovn":
+                row.set_title(
+                    f"{format_timestamp(session.started_at, '%Y-%m-%d')} · PotatoVN 日汇总"
+                )
+                row.set_subtitle("从 PotatoVN 导入的历史每日游玩时长（无逐次启动时间）")
+            else:
+                row.set_title(format_timestamp(session.started_at, "%Y-%m-%d %H:%M"))
+                start = format_timestamp(session.started_at, "%H:%M")
+                end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
+                row.set_subtitle(f"{start} → {end}")
             duration = label(format_duration(session.duration), "dim")
             duration.set_valign(Gtk.Align.CENTER)
             row.add_suffix(duration)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .models import Game, Session
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS games (
@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at   INTEGER,
     duration   INTEGER NOT NULL DEFAULT 0,
     exit_code  INTEGER,
-    heartbeat  INTEGER NOT NULL DEFAULT 0
+    heartbeat  INTEGER NOT NULL DEFAULT 0,
+    source     TEXT    NOT NULL DEFAULT 'local'
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_game ON sessions(game_id);
@@ -98,6 +99,14 @@ class Library:
         if "playtime_offset" not in columns:
             self._db.execute(
                 "ALTER TABLE games ADD COLUMN playtime_offset INTEGER NOT NULL DEFAULT 0"
+            )
+        session_columns = {
+            row["name"]
+            for row in self._db.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "source" not in session_columns:
+            self._db.execute(
+                "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"
             )
 
     # ------------------------------------------------------------------
@@ -248,7 +257,7 @@ class Library:
     def open_sessions(self) -> list[Session]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, game_id, started_at, ended_at, duration, exit_code "
+                "SELECT id, game_id, started_at, ended_at, duration, exit_code, source "
                 "FROM sessions WHERE ended_at IS NULL"
             ).fetchall()
         return [
@@ -259,6 +268,7 @@ class Library:
                 ended_at=row["ended_at"],
                 duration=row["duration"],
                 exit_code=row["exit_code"],
+                source=row["source"] or "local",
             )
             for row in rows
         ]
@@ -307,7 +317,7 @@ class Library:
     def sessions_for(self, game_id: int, limit: int = 20) -> list[Session]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, game_id, started_at, ended_at, duration, exit_code "
+                "SELECT id, game_id, started_at, ended_at, duration, exit_code, source "
                 "FROM sessions WHERE game_id = ? AND ended_at IS NOT NULL "
                 "ORDER BY started_at DESC LIMIT ?",
                 (game_id, limit),
@@ -320,6 +330,7 @@ class Library:
                 ended_at=row["ended_at"],
                 duration=row["duration"],
                 exit_code=row["exit_code"],
+                source=row["source"] or "local",
             )
             for row in rows
         ]
@@ -328,7 +339,7 @@ class Library:
         with self._lock:
             rows = self._db.execute(
                 "SELECT s.id, s.game_id, s.started_at, s.ended_at, s.duration, "
-                "s.exit_code, g.title, g.meta_json FROM sessions s "
+                "s.exit_code, s.source, g.title, g.meta_json FROM sessions s "
                 "JOIN games g ON g.id = s.game_id "
                 "WHERE s.ended_at IS NOT NULL ORDER BY s.started_at DESC LIMIT ?",
                 (limit,),
@@ -347,6 +358,7 @@ class Library:
                         ended_at=row["ended_at"],
                         duration=row["duration"],
                         exit_code=row["exit_code"],
+                        source=row["source"] or "local",
                     ),
                     title,
                 )
@@ -378,11 +390,84 @@ class Library:
                 buckets[key] += int(row["duration"] or 0)
         return list(buckets.items())
 
+    def replace_external_sessions(
+        self,
+        game_id: int,
+        sessions: list[tuple[int, int]],
+        source: str = "potatovn",
+        last_played: int = 0,
+    ) -> dict:
+        """Replace imported sessions for one game without changing total playtime.
+
+        `sessions` is a list of ``(started_at, duration_seconds)`` tuples. The
+        game's playtime_offset is adjusted so its displayed total stays equal to
+        the value before the import.
+        """
+        with self._lock:
+            row = self._db.execute(
+                "SELECT playtime_offset, last_played FROM games WHERE id = ?", (game_id,)
+            ).fetchone()
+            if row is None:
+                return {}
+            tracked = self._db.execute(
+                "SELECT COALESCE(SUM(duration), 0) AS total FROM sessions "
+                "WHERE game_id = ? AND ended_at IS NOT NULL",
+                (game_id,),
+            ).fetchone()
+            target_total = max(
+                0, int(tracked["total"] or 0) + int(row["playtime_offset"] or 0)
+            )
+            self._db.execute(
+                "DELETE FROM sessions WHERE game_id = ? AND source = ?",
+                (game_id, source),
+            )
+            inserted = 0
+            imported_seconds = 0
+            latest_started = 0
+            for started_at, duration in sessions:
+                seconds = int(duration or 0)
+                if seconds <= 0:
+                    continue
+                started = int(started_at)
+                ended = started + seconds
+                self._db.execute(
+                    "INSERT INTO sessions "
+                    "(game_id, started_at, ended_at, duration, exit_code, heartbeat, source) "
+                    "VALUES (?, ?, ?, ?, NULL, ?, ?)",
+                    (game_id, started, ended, seconds, started, source),
+                )
+                inserted += 1
+                imported_seconds += seconds
+                latest_started = max(latest_started, started)
+            new_tracked = self._db.execute(
+                "SELECT COALESCE(SUM(duration), 0) AS total FROM sessions "
+                "WHERE game_id = ? AND ended_at IS NOT NULL",
+                (game_id,),
+            ).fetchone()
+            new_offset = target_total - int(new_tracked["total"] or 0)
+            latest_played = max(
+                int(row["last_played"] or 0),
+                int(last_played or 0),
+                latest_started,
+            )
+            self._db.execute(
+                "UPDATE games SET playtime_offset = ?, last_played = ? WHERE id = ?",
+                (new_offset, latest_played, game_id),
+            )
+            self._db.commit()
+            return {
+                "game_id": game_id,
+                "inserted": inserted,
+                "imported_seconds": imported_seconds,
+                "total_seconds": max(0, int(new_tracked["total"] or 0) + new_offset),
+                "offset": new_offset,
+            }
+
     def play_habits(self) -> dict:
         """Aggregate session timings into playful habit insights."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT started_at, duration FROM sessions WHERE ended_at IS NOT NULL"
+                "SELECT started_at, duration, source FROM sessions WHERE ended_at IS NOT NULL"
             ).fetchall()
         count = 0
         total = 0
@@ -399,15 +484,18 @@ class Library:
                 longest = duration
             local = time.localtime(started)
             weekdays[local.tm_wday] += duration
-            hour = local.tm_hour
-            if hour < 6:
-                periods["凌晨"] += duration
-            elif hour < 12:
-                periods["上午"] += duration
-            elif hour < 18:
-                periods["下午"] += duration
-            else:
-                periods["晚上"] += duration
+            # Imported daily summaries have no real launch time-of-day, so they
+            # only contribute to date-based insights (weekday / active days).
+            if (row["source"] or "local") == "local":
+                hour = local.tm_hour
+                if hour < 6:
+                    periods["凌晨"] += duration
+                elif hour < 12:
+                    periods["上午"] += duration
+                elif hour < 18:
+                    periods["下午"] += duration
+                else:
+                    periods["晚上"] += duration
             days.add(time.strftime("%Y-%m-%d", local))
         names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
         top_weekday = "—"
