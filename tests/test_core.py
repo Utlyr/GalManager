@@ -403,6 +403,8 @@ class AITests(unittest.TestCase):
         messages = ai.build_messages(profile)
         self.assertEqual(messages[0]["role"], "system")
         self.assertIn("毒舌", messages[0]["content"])
+        self.assertIn("罪状清算", messages[0]["content"])
+        self.assertIn("严厉", messages[1]["content"])
         self.assertIn("Secret Game", messages[1]["content"])
 
     def test_chat_completion_request_and_response(self):

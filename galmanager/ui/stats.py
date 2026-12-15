@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gtk, Pango
 from ..ai import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
+    PROMPT_VERSION,
     build_profile,
     markdown_to_pango,
     profile_signature,
@@ -746,6 +747,7 @@ class StatsPage(Adw.NavigationPage):
         ts = 0
         signature = ""
         old_model = ""
+        prompt_version = 0
         if isinstance(cached, dict):
             text = str(cached.get("text") or "").strip()
             try:
@@ -754,6 +756,10 @@ class StatsPage(Adw.NavigationPage):
                 ts = 0
             signature = str(cached.get("signature") or "")
             old_model = str(cached.get("model") or "")
+            try:
+                prompt_version = int(cached.get("prompt_version") or 0)
+            except (TypeError, ValueError):
+                prompt_version = 0
 
         if text:
             result = label("", "ai-result", wrap=True, selectable=True)
@@ -768,6 +774,8 @@ class StatsPage(Adw.NavigationPage):
                 bits.append(old_model)
             if signature and self._profile_signature and signature != self._profile_signature:
                 bits.append("游戏数据已变化，可重新锐评")
+            if prompt_version != PROMPT_VERSION:
+                bits.append("提示词已升级为更严厉版本，点「重新锐评」体验")
             if bits:
                 body.append(label(" · ".join(bits), "tiny", "faint", wrap=True))
             actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -867,6 +875,7 @@ class StatsPage(Adw.NavigationPage):
                     "ts": int(time.time()),
                     "signature": signature,
                     "model": model,
+                    "prompt_version": PROMPT_VERSION,
                 },
             )
             self._rebuild_roast_card()
