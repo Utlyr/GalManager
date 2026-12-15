@@ -27,6 +27,7 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
         self.app = app
+        self.add_css_class("gm-window")
         self.set_title("GalManager")
         self.set_default_size(int(app.settings.get("window_width") or 1180), int(app.settings.get("window_height") or 800))
         self.set_size_request(720, 520)

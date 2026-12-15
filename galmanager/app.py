@@ -17,7 +17,9 @@ from .service import MatchService
 from .ui.widgets import (
     CARD_THUMB_HEIGHT,
     CARD_THUMB_WIDTH,
+    accent_color_from_pixbuf,
     file_texture,
+    hash_rgb,
     pixbuf_to_texture,
     run_async,
     scaled_pixbuf,
@@ -45,6 +47,7 @@ class GalApp(Adw.Application):
         self.window = None
         self.texture_cache: dict[str, tuple[int, Gdk.Texture]] = {}
         self.thumb_cache: dict[str, tuple[int, Gdk.Texture]] = {}
+        self.thumb_colors: dict[str, tuple[int, tuple[int, int, int]]] = {}
         self._thumb_inflight: set[str] = set()
         self._thumb_waiters: dict[str, list] = {}
         self._thumb_bad: dict[str, int] = {}
@@ -183,9 +186,12 @@ class GalApp(Adw.Application):
             self._thumb_waiters.setdefault(path, []).append(callback)
 
         def work():
-            return scaled_pixbuf(path, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT)
+            pixbuf = scaled_pixbuf(path, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT)
+            color = accent_color_from_pixbuf(pixbuf) if pixbuf is not None else None
+            return pixbuf, color
 
-        def done(pixbuf) -> None:
+        def done(result) -> None:
+            pixbuf, color = result
             self._thumb_inflight.discard(path)
             texture = pixbuf_to_texture(pixbuf) if pixbuf is not None else None
             if texture is not None:
@@ -196,6 +202,8 @@ class GalApp(Adw.Application):
                 # Only cache when the file did not change while decoding.
                 if current == stamp:
                     self.thumb_cache[path] = (stamp, texture)
+                    if color is not None:
+                        self.thumb_colors[path] = (stamp, color)
             else:
                 self._thumb_bad[path] = stamp
             self._dispatch_thumb_waiters(path, texture)
@@ -235,9 +243,22 @@ class GalApp(Adw.Application):
             seen.add(path)
             self.cover_thumbnail(path)
 
+    def cover_color(self, path: str, seed: str = "") -> tuple[int, int, int]:
+        """Accent colour extracted from a cover, or a stable pastel fallback."""
+        if path:
+            try:
+                stamp = os.stat(path).st_mtime_ns
+            except OSError:
+                stamp = 0
+            cached = self.thumb_colors.get(path)
+            if cached is not None and cached[0] == stamp:
+                return cached[1]
+        return hash_rgb(seed or path)
+
     def clear_image_caches(self) -> None:
         self.texture_cache.clear()
         self.thumb_cache.clear()
+        self.thumb_colors.clear()
         self._thumb_bad.clear()
 
     def ensure_cover(self, meta: dict, callback) -> None:

@@ -28,27 +28,37 @@ def short_playtime(seconds: int) -> str:
 
 class GameCard(Gtk.Box):
     WIDTH = 150
-    HEIGHT = 210
+    HEIGHT = 220
+    PADDING = 5
+    FRAME_WIDTH = WIDTH + PADDING * 2
+    FRAME_HEIGHT = HEIGHT + PADDING * 2
 
     def __init__(self, app, game: Game, on_activate=None) -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.app = app
         self.game = game
         self._texture = None
         self._alive = True
         self._on_activate = on_activate
         self.connect("destroy", self._on_destroy)
+
         self.set_focusable(True)
         self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
+        self.set_cursor_from_name("pointer")
         self.add_css_class("game-card")
-        self.set_size_request(self.WIDTH + 14, -1)
+        self.set_size_request(self.FRAME_WIDTH, self.FRAME_HEIGHT)
         self._root = self
 
-        # --- cover with overlays --------------------------------------
-        overlay = Gtk.Overlay()
         seed = game.vndb_id or game.exe_path
-        self._cover = CoverImage(self.WIDTH, self.HEIGHT, 13, None, seed=seed)
+        self._seed = seed
+        self._tint_class = f"gm-tint-{game.id}"
+        self._setup_tint()
+
+        # --- cover with scrim + overlays --------------------------------
+        overlay = Gtk.Overlay()
+        overlay.add_css_class("card-surface")
+        self._cover = CoverImage(self.WIDTH, self.HEIGHT, 18, None, seed=seed)
         overlay.set_child(self._cover)
 
         first_char = (game.display_title or "?").strip()[:1] or "?"
@@ -59,13 +69,44 @@ class GameCard(Gtk.Box):
         self._glyph.set_valign(Gtk.Align.CENTER)
         overlay.add_overlay(self._glyph)
 
+        # Bottom gradient scrim carrying title + meta + playtime.
+        self._scrim = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._scrim.add_css_class("card-scrim")
+        self._scrim.set_halign(Gtk.Align.FILL)
+        self._scrim.set_valign(Gtk.Align.END)
+        self._scrim.set_hexpand(True)
+
+        self._title_label = label(
+            game.display_title,
+            "card-title-overlay",
+            wrap=True,
+            lines=2,
+            max_chars=12,
+        )
+        self._title_label.set_max_width_chars(12)
+        self._title_label.set_size_request(-1, 34)
+        self._title_label.set_valign(Gtk.Align.END)
+        self._scrim.append(self._title_label)
+
+        meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self._meta_label = label(self._meta_text(), "card-meta-overlay", lines=1)
+        self._meta_label.set_hexpand(True)
+        meta_row.append(self._meta_label)
+
+        self._time_badge = Gtk.Label(label=short_playtime(game.played_seconds))
+        self._time_badge.add_css_class("card-time-overlay")
+        self._time_badge.set_valign(Gtk.Align.CENTER)
+        meta_row.append(self._time_badge)
+        self._scrim.append(meta_row)
+        overlay.add_overlay(self._scrim)
+
         self._fav_badge = Gtk.Label(label="♥")
         self._fav_badge.add_css_class("badge")
         self._fav_badge.add_css_class("badge-fav")
         self._fav_badge.set_halign(Gtk.Align.END)
         self._fav_badge.set_valign(Gtk.Align.START)
-        self._fav_badge.set_margin_top(7)
-        self._fav_badge.set_margin_end(7)
+        self._fav_badge.set_margin_top(8)
+        self._fav_badge.set_margin_end(8)
         self._fav_badge.set_visible(bool(game.favorite))
         overlay.add_overlay(self._fav_badge)
 
@@ -74,18 +115,10 @@ class GameCard(Gtk.Box):
         self._done_badge.add_css_class("badge-done")
         self._done_badge.set_halign(Gtk.Align.START)
         self._done_badge.set_valign(Gtk.Align.START)
-        self._done_badge.set_margin_top(7)
-        self._done_badge.set_margin_start(7)
+        self._done_badge.set_margin_top(8)
+        self._done_badge.set_margin_start(8)
         self._done_badge.set_visible(bool(game.completed))
         overlay.add_overlay(self._done_badge)
-
-        self._time_badge = Gtk.Label(label=short_playtime(game.played_seconds))
-        self._time_badge.add_css_class("badge")
-        self._time_badge.set_halign(Gtk.Align.START)
-        self._time_badge.set_valign(Gtk.Align.END)
-        self._time_badge.set_margin_bottom(7)
-        self._time_badge.set_margin_start(7)
-        overlay.add_overlay(self._time_badge)
 
         self._running_badge = Gtk.Label(label="▶ 游玩中")
         self._running_badge.add_css_class("badge")
@@ -97,17 +130,7 @@ class GameCard(Gtk.Box):
 
         self._root.append(overlay)
 
-        # --- texts ------------------------------------------------------
-        title = label(game.display_title, "card-title", wrap=True, lines=2, max_chars=15)
-        title.set_max_width_chars(12)
-        title.set_size_request(-1, 42)
-        title.set_valign(Gtk.Align.START)
-        self._root.append(title)
-
-        meta = self._meta_text()
-        meta_label = label(meta, "small", "dim", lines=1, max_chars=20)
-        self._root.append(meta_label)
-
+        self._apply_tint(self.app.cover_color(game.cover_path, seed))
         self._load_cover()
 
         # left click → open detail page
@@ -128,6 +151,31 @@ class GameCard(Gtk.Box):
         self._root.add_controller(click)
 
         self.update_running()
+
+    # ------------------------------------------------------------------
+    # cover tint
+    # ------------------------------------------------------------------
+    def _setup_tint(self) -> None:
+        self._tint_provider = Gtk.CssProvider()
+        try:
+            self.get_style_context().add_provider(
+                self._tint_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+            )
+        except Exception:
+            pass
+        self.add_css_class(self._tint_class)
+
+    def _apply_tint(self, rgb: tuple[int, int, int]) -> None:
+        red, green, blue = rgb
+        css = (
+            f".{self._tint_class} {{ background-color: rgba({red},{green},{blue},0.0); }}\n"
+            f".{self._tint_class}:hover {{ background-color: rgba({red},{green},{blue},0.16); "
+            f"box-shadow: 0 10px 26px rgba({red},{green},{blue},0.26); }}\n"
+        )
+        try:
+            self._tint_provider.load_from_data(css.encode("utf-8"))
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     def _meta_text(self) -> str:
@@ -178,6 +226,7 @@ class GameCard(Gtk.Box):
         self._texture = texture
         self._cover.set_texture(texture)
         self._glyph.set_visible(False)
+        self._apply_tint(self.app.cover_color(self.game.cover_path, self._seed))
 
     def _on_destroy(self, *_args) -> None:
         self._alive = False
@@ -196,6 +245,8 @@ class GameCard(Gtk.Box):
     def refresh(self, game: Game) -> None:
         """Update badges after the game record changed."""
         self.game = game
+        self._title_label.set_label(game.display_title)
+        self._meta_label.set_label(self._meta_text())
         self._fav_badge.set_visible(bool(game.favorite))
         self._done_badge.set_visible(bool(game.completed))
         self._time_badge.set_label(short_playtime(game.played_seconds))

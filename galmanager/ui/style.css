@@ -1,32 +1,231 @@
 /* ------------------------------------------------------------------
- * GalManager custom styling (works on top of Adwaita light & dark)
+ * GalManager — pastel anime custom styling (light & dark friendly)
  * ------------------------------------------------------------------ */
 
-.game-card {
-  padding: 8px;
-  border-radius: 18px;
+@define-color gm_pink #ff8fab;
+@define-color gm_rose #e85d8a;
+@define-color gm_lavender #b8a1ff;
+@define-color gm_mint #7bd8c0;
+@define-color gm_peach #ffb38a;
+
+/* ---- page background ------------------------------------------- */
+window.gm-window {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffd6e7, 0.17),
+    alpha(#e5d9ff, 0.12) 46%,
+    alpha(#d5f6ec, 0.13)
+  );
 }
-.game-card:hover {
-  background-color: alpha(currentColor, 0.07);
+.library-root {
+  background: transparent;
 }
 
-flowboxchild {
-  padding: 0;
+/* ---- sidebar ---------------------------------------------------- */
+.sidebar {
+  background-image: linear-gradient(
+    180deg,
+    alpha(#ffc8dd, 0.26),
+    alpha(#d9c6ff, 0.15) 55%,
+    alpha(#bdeee2, 0.18)
+  );
+  border-right: 1px solid alpha(currentColor, 0.08);
+}
+.brand-title {
+  font-weight: 800;
+  font-size: 1.08em;
+}
+.brand-subtitle {
+  font-size: 0.72em;
+  color: alpha(currentColor, 0.55);
+}
+.sidebar-section {
+  font-size: 0.73em;
+  font-weight: 700;
+  color: alpha(currentColor, 0.5);
+}
+.nav-item {
+  border-radius: 999px;
+  padding: 7px 12px;
+  min-height: 34px;
   background: none;
-  outline: none;
+  border: none;
+  box-shadow: none;
+}
+.nav-item:hover {
+  background-color: alpha(currentColor, 0.06);
+}
+.nav-item.active {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.28),
+    alpha(#b8a1ff, 0.20)
+  );
+  box-shadow: 0 4px 14px alpha(#ff8fab, 0.18);
+  font-weight: 700;
+}
+.nav-item.active image {
+  color: @gm_rose;
+}
+.sidebar-summary {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffd6e7, 0.32),
+    alpha(#d9c6ff, 0.20)
+  );
+  border-radius: 16px;
+  padding: 10px 12px;
+  border: 1px solid alpha(#ff8fab, 0.16);
+}
+.sidebar-total {
+  font-weight: 800;
+  font-size: 0.92em;
+  color: @gm_rose;
+}
+
+/* ---- overview tiles --------------------------------------------- */
+.overview-card {
+  border-radius: 18px;
+  padding: 10px 10px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.035);
+}
+.overview-card.tone-pink {
+  background-image: linear-gradient(135deg, alpha(#ff8fab, 0.21), alpha(#ffc2d4, 0.08));
+}
+.overview-card.tone-lilac {
+  background-image: linear-gradient(135deg, alpha(#b8a1ff, 0.20), alpha(#d9c6ff, 0.08));
+}
+.overview-card.tone-mint {
+  background-image: linear-gradient(135deg, alpha(#7bd8c0, 0.20), alpha(#c5f2e7, 0.08));
+}
+.overview-card.tone-peach {
+  background-image: linear-gradient(135deg, alpha(#ffb38a, 0.20), alpha(#ffd8bf, 0.08));
+}
+.overview-icon {
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.07);
+}
+.overview-card.tone-pink .overview-icon {
+  color: @gm_rose;
+  background-color: alpha(#ff8fab, 0.18);
+}
+.overview-card.tone-lilac .overview-icon {
+  color: #6c56d9;
+  background-color: alpha(#b8a1ff, 0.20);
+}
+.overview-card.tone-mint .overview-icon {
+  color: #1f9d82;
+  background-color: alpha(#7bd8c0, 0.22);
+}
+.overview-card.tone-peach .overview-icon {
+  color: #d97a45;
+  background-color: alpha(#ffb38a, 0.22);
+}
+.overview-value {
+  font-size: 1.1em;
+  font-weight: 800;
+}
+.overview-label {
+  font-size: 0.76em;
+  color: alpha(currentColor, 0.58);
+}
+
+/* ---- filter dock (capsules) ------------------------------------- */
+.filter-dock {
+  background-color: alpha(currentColor, 0.045);
+  border: 1px solid alpha(currentColor, 0.07);
+  border-radius: 999px;
+  padding: 6px 10px 6px 14px;
+}
+.dock-icon {
+  opacity: 0.55;
+}
+.dock-label {
+  font-size: 0.78em;
+  color: alpha(currentColor, 0.52);
+  margin-left: 4px;
+}
+.pill-search {
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.055);
+  border: 1px solid alpha(currentColor, 0.06);
+  box-shadow: none;
+  min-height: 32px;
+}
+.pill-search:focus-within {
+  border-color: alpha(#ff8fab, 0.65);
+  box-shadow: 0 0 0 2px alpha(#ff8fab, 0.16);
+}
+.pill-search > text {
+  background: transparent;
+}
+.pill-dropdown > button {
+  border-radius: 999px;
+  background-color: alpha(#b8a1ff, 0.12);
+  border: 1px solid alpha(#b8a1ff, 0.18);
+  min-height: 32px;
+  padding-left: 12px;
+  padding-right: 10px;
+  box-shadow: none;
+}
+.pill-dropdown > button:hover {
+  background-color: alpha(#b8a1ff, 0.20);
+}
+
+/* ---- game cards ------------------------------------------------- */
+.game-card {
+  padding: 5px;
+  border-radius: 23px;
+  background: none;
+}
+.game-card:focus {
+  outline: 2px solid alpha(#ff8fab, 0.6);
+  outline-offset: -2px;
+}
+.card-surface {
+  border-radius: 18px;
+}
+.card-scrim {
+  border-radius: 0 0 18px 18px;
+  background-image: linear-gradient(
+    180deg,
+    alpha(black, 0) 0%,
+    alpha(black, 0.08) 36%,
+    alpha(black, 0.78) 100%
+  );
+  padding: 26px 10px 10px 10px;
+}
+.card-title-overlay {
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.94em;
+}
+.card-meta-overlay {
+  color: alpha(#ffffff, 0.78);
+  font-size: 0.72em;
+}
+.card-time-overlay {
+  background-color: alpha(black, 0.42);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 0.68em;
+  font-weight: 700;
 }
 
 .cover {
-  border-radius: 13px;
-  box-shadow: 0 6px 18px alpha(black, 0.32);
+  border-radius: 18px;
+  box-shadow: 0 7px 20px alpha(black, 0.26);
 }
 .hero-cover {
-  border-radius: 16px;
-  box-shadow: 0 14px 36px alpha(black, 0.50);
+  border-radius: 18px;
+  box-shadow: 0 14px 36px alpha(black, 0.42);
 }
 
+/* ---- badges & chips --------------------------------------------- */
 .badge {
-  background-color: alpha(black, 0.66);
+  background-color: alpha(black, 0.62);
   color: #ffffff;
   border-radius: 999px;
   padding: 2px 9px;
@@ -35,11 +234,12 @@ flowboxchild {
   min-height: 0;
 }
 .badge-running {
-  background-color: #ff5d8f;
+  background-image: linear-gradient(135deg, #ff6b9d, #e85d8a);
   color: #ffffff;
+  box-shadow: 0 4px 14px alpha(#ff5d8f, 0.45);
 }
 .badge-fav {
-  background-color: alpha(black, 0.5);
+  background-color: alpha(black, 0.42);
   color: #ff8fab;
   padding: 2px 7px;
   font-size: 0.9em;
@@ -49,6 +249,38 @@ flowboxchild {
   color: #ffffff;
 }
 
+.chip {
+  background-color: alpha(currentColor, 0.08);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 0.85em;
+  min-height: 0;
+}
+.chip-accent {
+  background-color: alpha(#ff8fab, 0.18);
+  color: @gm_rose;
+}
+.chip-rating {
+  background-color: alpha(#f6b73c, 0.20);
+  color: #d99400;
+  font-weight: 700;
+}
+.chip-ok {
+  background-color: alpha(#2ec27e, 0.18);
+  color: #26a269;
+  font-weight: 600;
+}
+.chip-warn {
+  background-color: alpha(#f6b73c, 0.20);
+  color: #d99400;
+  font-weight: 600;
+}
+.chip-ghost {
+  background-color: alpha(currentColor, 0.07);
+  color: alpha(currentColor, 0.7);
+}
+
+/* ---- typography ------------------------------------------------- */
 .card-title {
   font-weight: 700;
   font-size: 1.0em;
@@ -84,43 +316,18 @@ flowboxchild {
   font-size: 0.88em;
 }
 
-.chip {
-  background-color: alpha(currentColor, 0.09);
-  border-radius: 999px;
-  padding: 3px 11px;
-  font-size: 0.85em;
-  min-height: 0;
-}
-.chip-accent {
-  background-color: alpha(@accent_bg_color, 0.18);
-  color: @accent_color;
-}
-.chip-rating {
-  background-color: alpha(#f6b73c, 0.20);
-  color: #e5a00d;
-  font-weight: 700;
-}
-.chip-ok {
-  background-color: alpha(#2ec27e, 0.18);
-  color: #26a269;
-  font-weight: 600;
-}
-.chip-warn {
-  background-color: alpha(#f6b73c, 0.20);
-  color: #e5a00d;
-  font-weight: 600;
-}
-.chip-ghost {
-  background-color: alpha(currentColor, 0.07);
-  color: alpha(currentColor, 0.7);
-}
-
+/* ---- detail page ------------------------------------------------ */
 .hero {
-  border-radius: 22px;
+  border-radius: 24px;
   padding: 24px;
-  background: linear-gradient(135deg, alpha(@accent_bg_color, 0.20), alpha(#ff5d8f, 0.08) 55%, transparent 100%);
+  border: 1px solid alpha(#ff8fab, 0.12);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.18),
+    alpha(#b8a1ff, 0.10) 48%,
+    alpha(#7bd8c0, 0.08) 100%
+  );
 }
-
 .play-button {
   border-radius: 999px;
   padding: 10px 30px;
@@ -131,12 +338,10 @@ flowboxchild {
 .play-button image {
   -gtk-icon-size: 20px;
 }
-
 .screenshot {
-  border-radius: 12px;
-  box-shadow: 0 4px 14px alpha(black, 0.28);
+  border-radius: 14px;
+  box-shadow: 0 4px 14px alpha(black, 0.24);
 }
-
 .viewer-area {
   background-color: alpha(black, 0.88);
 }
@@ -145,42 +350,51 @@ flowboxchild {
   box-shadow: none;
 }
 
+/* ---- dialogs & lists -------------------------------------------- */
+.dialog-body {
+  padding: 20px 24px 24px 24px;
+}
 .result-row {
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: 14px;
 }
 .result-row:selected,
 .result-row:hover {
   background-color: alpha(currentColor, 0.07);
 }
 .result-row:selected {
-  background-color: alpha(@accent_bg_color, 0.22);
+  background-color: alpha(#b8a1ff, 0.20);
 }
 .result-row-title {
   font-weight: 700;
 }
-
 .session-row {
   padding: 10px 14px;
-  border-radius: 12px;
-  background-color: alpha(currentColor, 0.05);
+  border-radius: 14px;
+  background-color: alpha(currentColor, 0.045);
+  border: 1px solid alpha(currentColor, 0.05);
 }
 
+/* ---- stats page ------------------------------------------------- */
 .bar-track {
   background-color: alpha(currentColor, 0.08);
   border-radius: 999px;
   min-height: 6px;
 }
 .bar-fill {
-  background-color: #ff5d8f;
+  background-image: linear-gradient(90deg, #ff8fab, #b8a1ff);
   border-radius: 999px;
   min-height: 6px;
 }
-
 .stat-tile {
-  border-radius: 18px;
+  border-radius: 20px;
   padding: 18px 20px;
-  background-color: alpha(currentColor, 0.055);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.15),
+    alpha(#b8a1ff, 0.09)
+  );
+  border: 1px solid alpha(#ff8fab, 0.12);
 }
 .stat-value {
   font-size: 1.7em;
@@ -190,23 +404,16 @@ flowboxchild {
   font-size: 0.85em;
   color: alpha(currentColor, 0.6);
 }
-
 .timer {
   font-feature-settings: "tnum";
   font-weight: 700;
-  color: #ff5d8f;
+  color: @gm_rose;
 }
-
 .warning-label {
-  color: #e5a00d;
+  color: #d99400;
 }
-
 .drop-hint {
-  border: 2px dashed alpha(@accent_color, 0.7);
-  border-radius: 20px;
-  background-color: alpha(@accent_bg_color, 0.10);
-}
-
-.dialog-body {
-  padding: 20px 24px 24px 24px;
+  border: 2px dashed alpha(#ff8fab, 0.7);
+  border-radius: 22px;
+  background-color: alpha(#ff8fab, 0.10);
 }

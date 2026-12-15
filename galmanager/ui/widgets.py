@@ -70,6 +70,66 @@ def scaled_pixbuf(
         return None
 
 
+def accent_color_from_pixbuf(
+    pixbuf: GdkPixbuf.Pixbuf | None,
+) -> tuple[int, int, int] | None:
+    """Extract a soft pastel accent colour from a cover image."""
+    if pixbuf is None:
+        return None
+    try:
+        import colorsys
+
+        width = pixbuf.get_width()
+        height = pixbuf.get_height()
+        channels = pixbuf.get_n_channels()
+        stride = pixbuf.get_rowstride()
+        pixels = pixbuf.get_pixels()
+        if width <= 0 or height <= 0:
+            return None
+        step_x = max(1, width // 20)
+        step_y = max(1, height // 28)
+        total_r = total_g = total_b = total_weight = 0.0
+        for y in range(step_y // 2, height, step_y):
+            row = y * stride
+            for x in range(step_x // 2, width, step_x):
+                index = row + x * channels
+                red = pixels[index] / 255.0
+                green = pixels[index + 1] / 255.0
+                blue = pixels[index + 2] / 255.0
+                high = max(red, green, blue)
+                low = min(red, green, blue)
+                saturation = (high - low) / high if high > 0 else 0.0
+                weight = 0.15 + saturation
+                if high < 0.18 or low > 0.94:
+                    weight *= 0.25
+                total_r += red * weight
+                total_g += green * weight
+                total_b += blue * weight
+                total_weight += weight
+        if total_weight <= 0:
+            return None
+        red = total_r / total_weight
+        green = total_g / total_weight
+        blue = total_b / total_weight
+        hue, lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+        saturation = max(0.34, min(0.82, saturation * 1.25))
+        lightness = max(0.58, min(0.72, lightness * 0.55 + 0.28))
+        red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
+        return (int(red * 255), int(green * 255), int(blue * 255))
+    except Exception:
+        return None
+
+
+def hash_rgb(seed: str) -> tuple[int, int, int]:
+    """A stable pastel colour derived from a string (placeholder accent)."""
+    import colorsys
+
+    digest = hashlib.md5((seed or "galgame").encode("utf-8")).digest()
+    hue = digest[0] / 255.0
+    red, green, blue = colorsys.hls_to_rgb(hue, 0.63, 0.55)
+    return (int(red * 255), int(green * 255), int(blue * 255))
+
+
 def pixbuf_to_texture(pixbuf: GdkPixbuf.Pixbuf | None) -> Gdk.Texture | None:
     """Turn an already-decoded pixbuf into a GDK texture without re-decoding."""
     if pixbuf is None:
