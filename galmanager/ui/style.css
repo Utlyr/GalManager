@@ -429,3 +429,180 @@ paned.sidebar-paned > separator:hover {
   border-radius: 22px;
   background-color: alpha(#ff8fab, 0.10);
 }
+
+/* ---- stats page -------------------------------------------------- */
+.stats-hero {
+  border-radius: 24px;
+  padding: 22px 26px;
+  border: 1px solid alpha(#ff8fab, 0.18);
+  background-image: linear-gradient(
+    125deg,
+    alpha(#ff8fab, 0.22),
+    alpha(#b8a1ff, 0.16) 48%,
+    alpha(#7bd8c0, 0.14) 100%
+  );
+}
+.hero-eyebrow {
+  font-size: 0.72em;
+  font-weight: 800;
+  color: @gm_rose;
+}
+.stats-hero-title {
+  font-size: 1.5em;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.hero-quip {
+  color: alpha(currentColor, 0.68);
+}
+.hero-art {
+  border-radius: 999px;
+  padding: 14px 18px;
+  background-color: alpha(currentColor, 0.05);
+  border: 1px solid alpha(#ff8fab, 0.22);
+  min-width: 76px;
+}
+.hero-icon {
+  color: @gm_rose;
+}
+.overview-sub {
+  font-size: 0.70em;
+  color: alpha(currentColor, 0.52);
+}
+.stats-panel {
+  border-radius: 20px;
+  padding: 16px 18px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.032);
+}
+.accent-text {
+  color: @gm_rose;
+  font-weight: 600;
+}
+
+/* ranking + recent */
+.rank-row,
+.recent-row {
+  padding: 6px 8px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+}
+.rank-row:hover,
+.recent-row:hover {
+  background-color: alpha(currentColor, 0.055);
+  border-color: alpha(#ff8fab, 0.15);
+}
+.rank-badge {
+  font-weight: 800;
+  font-size: 0.86em;
+  color: alpha(currentColor, 0.5);
+  padding: 3px 0;
+}
+.rank-top-1 {
+  color: #c98500;
+  background-color: alpha(#f6b73c, 0.24);
+  border-radius: 999px;
+}
+.rank-top-2 {
+  color: alpha(currentColor, 0.68);
+  background-color: alpha(currentColor, 0.09);
+  border-radius: 999px;
+}
+.rank-top-3 {
+  color: #c07a52;
+  background-color: alpha(#ffb38a, 0.26);
+  border-radius: 999px;
+}
+
+/* progress bars */
+progressbar.rank-progress,
+progressbar.dist-progress {
+  min-height: 6px;
+}
+progressbar.rank-progress > trough,
+progressbar.dist-progress > trough {
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+  border: none;
+  padding: 0;
+}
+progressbar.rank-progress > trough > progress,
+progressbar.dist-progress > trough > progress {
+  min-height: 6px;
+  border-radius: 999px;
+  border: none;
+  background-color: #ff8fab;
+  background-image: linear-gradient(90deg, #ff8fab, #b8a1ff);
+}
+progressbar.dist-progress.dist-idle > trough > progress {
+  background-image: none;
+  background-color: alpha(currentColor, 0.26);
+}
+progressbar.dist-progress.dist-mint > trough > progress {
+  background-color: #7bd8c0;
+  background-image: linear-gradient(90deg, #7bd8c0, #b8f0e2);
+}
+progressbar.dist-progress.dist-peach > trough > progress {
+  background-color: #ffb38a;
+  background-image: linear-gradient(90deg, #ffb38a, #ffd4b8);
+}
+progressbar.dist-progress.dist-pink > trough > progress {
+  background-color: #ff8fab;
+  background-image: linear-gradient(90deg, #ff8fab, #ffc2d4);
+}
+progressbar.dist-progress.dist-lilac > trough > progress {
+  background-color: #b8a1ff;
+  background-image: linear-gradient(90deg, #b8a1ff, #d9ccff);
+}
+progressbar.dist-progress.tag-mix > trough > progress {
+  background-color: #7bd8c0;
+  background-image: linear-gradient(90deg, #7bd8c0, #b8a1ff);
+}
+
+/* habits */
+.habit-row {
+  padding: 5px 2px;
+}
+.habit-icon {
+  opacity: 0.55;
+}
+
+/* AI roast card */
+.ai-card {
+  border-radius: 20px;
+  padding: 16px 18px;
+  border: 1px solid alpha(#ff8fab, 0.30);
+  background-image: linear-gradient(
+    150deg,
+    alpha(#ff8fab, 0.17),
+    alpha(#b8a1ff, 0.13) 55%,
+    alpha(#7bd8c0, 0.10)
+  );
+}
+.ai-icon {
+  border-radius: 10px;
+  background-color: alpha(#ff8fab, 0.20);
+  color: @gm_rose;
+}
+.ai-result {
+  font-size: 0.93em;
+  line-height: 1.45;
+}
+.ai-loading {
+  padding: 6px 2px;
+}
+.ai-error {
+  background-color: alpha(#e01b24, 0.09);
+  color: #c01c28;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.ai-card button {
+  min-height: 30px;
+}
+.ai-card button.pill.suggested-action {
+  background-image: linear-gradient(135deg, #ff8fab, #e85d8a);
+  color: #ffffff;
+  font-weight: 700;
+}

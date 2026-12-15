@@ -5,6 +5,7 @@ from __future__ import annotations
 from gi.repository import Adw, Gtk
 
 from .. import __version__
+from ..ai import DEFAULT_BASE_URL, DEFAULT_MODEL
 from ..config import THEMES, available_locales, data_dir
 from .edit_dialog import _browse_file, _browse_folder
 from .widgets import label, open_folder, open_uri
@@ -124,6 +125,44 @@ class PreferencesDialog(Adw.PreferencesDialog):
         meta_group.add(self._token_row)
         page.add(meta_group)
 
+        # ---- AI roast ----------------------------------------------------
+        ai_group = Adw.PreferencesGroup(title="AI 锐评")
+        ai_group.set_description(
+            "在游玩统计页使用。支持 OpenAI 协议接口，配置只保存在本机。"
+        )
+        self._ai_base_row = Adw.EntryRow()
+        self._ai_base_row.set_title("接口地址（Base URL）")
+        self._ai_base_row.set_text(
+            str(app.settings.get("ai_base_url") or DEFAULT_BASE_URL)
+        )
+        self._ai_base_row.set_tooltip_text(
+            "例如 https://api.openai.com/v1 或 https://api.deepseek.com/v1；"
+            "也可填写完整的 /chat/completions 地址"
+        )
+        ai_group.add(self._ai_base_row)
+
+        self._ai_model_row = Adw.EntryRow()
+        self._ai_model_row.set_title("模型")
+        self._ai_model_row.set_text(str(app.settings.get("ai_model") or DEFAULT_MODEL))
+        self._ai_model_row.set_tooltip_text("例如 gpt-4o-mini、deepseek-chat 等")
+        ai_group.add(self._ai_model_row)
+
+        self._ai_key_row = Adw.PasswordEntryRow()
+        self._ai_key_row.set_title("API Key")
+        self._ai_key_row.set_text(str(app.settings.get("ai_api_key") or ""))
+        ai_group.add(self._ai_key_row)
+
+        ai_hint = label(
+            "生成锐评时仅上传游戏名称、游玩时长、通关/收藏状态、评分与标签，不含路径和备注。",
+            "tiny",
+            "faint",
+            wrap=True,
+        )
+        ai_hint.set_margin_start(12)
+        ai_hint.set_margin_top(4)
+        ai_group.add(ai_hint)
+        page.add(ai_group)
+
         # ---- Data --------------------------------------------------------
         data_group = Adw.PreferencesGroup(title="数据")
         data_row = Adw.ActionRow()
@@ -183,6 +222,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 "show_screenshots": bool(self._shots_row.get_active()),
                 "allow_suggestive": bool(self._suggestive_row.get_active()),
                 "vndb_token": self._token_row.get_text().strip(),
+                "ai_base_url": self._ai_base_row.get_text().strip() or DEFAULT_BASE_URL,
+                "ai_model": self._ai_model_row.get_text().strip() or DEFAULT_MODEL,
+                "ai_api_key": self._ai_key_row.get_text().strip(),
             }
         )
         if before.get("vndb_token") != settings.get("vndb_token"):

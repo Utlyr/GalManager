@@ -24,6 +24,11 @@ DEFAULTS = {
     "show_screenshots": True,
     "allow_suggestive": False,
     "vndb_token": "",
+    # AI roast (OpenAI-compatible endpoint)
+    "ai_base_url": "https://api.openai.com/v1",
+    "ai_model": "gpt-4o-mini",
+    "ai_api_key": "",
+    "ai_roast": None,
     # UI
     "theme": "system",
     "grid_columns": 5,

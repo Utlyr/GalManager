@@ -5,6 +5,7 @@ Run with:  python3 -m unittest discover -s tests -v
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -314,6 +315,179 @@ class LibraryTests(unittest.TestCase):
         self.lib.delete_game(gid)
         self.assertEqual(self.lib.list_games(), [])
         self.assertEqual(self.lib.recent_sessions(), [])
+
+    def test_play_habits(self):
+        gid = self.lib.add_game(Game(title="Habit", exe_path="/tmp/habit.exe"))
+        ts = int(time.time()) - 7200
+        sid = self.lib.start_session(gid)
+        with self.lib._lock:
+            self.lib._db.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?", (ts, sid)
+            )
+            self.lib._db.commit()
+        self.lib.end_session(sid, 0)
+        habits = self.lib.play_habits()
+        local = time.localtime(ts)
+        names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        self.assertEqual(habits["sessions"], 1)
+        self.assertEqual(habits["active_days"], 1)
+        self.assertEqual(habits["top_weekday"], names[local.tm_wday])
+        hour = local.tm_hour
+        expected_period = (
+            "凌晨" if hour < 6 else "上午" if hour < 12 else "下午" if hour < 18 else "晚上"
+        )
+        self.assertEqual(habits["top_period"], expected_period)
+        self.assertGreaterEqual(habits["longest"], 7199)
+        self.assertGreaterEqual(habits["average"], 7199)
+        self.assertEqual(len(habits["weekdays"]), 7)
+
+
+class AITests(unittest.TestCase):
+    def test_chat_completions_url_normalisation(self):
+        from galmanager import ai
+
+        self.assertEqual(
+            ai.chat_completions_url("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            ai.chat_completions_url("https://api.deepseek.com/v1/"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            ai.chat_completions_url("https://api.deepseek.com"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            ai.chat_completions_url("http://localhost:11434/v1/chat/completions"),
+            "http://localhost:11434/v1/chat/completions",
+        )
+        with self.assertRaises(ai.AIError):
+            ai.chat_completions_url("not-a-url")
+
+    def test_profile_only_contains_public_game_data(self):
+        from galmanager import ai
+
+        game = Game(
+            title="Secret Game",
+            exe_path="/home/user/secret/game.exe",
+            notes="my private note",
+            played_seconds=5400,
+            completed=1,
+            favorite=1,
+            meta_json=json.dumps(
+                {
+                    "rating": 81.2,
+                    "released": "2020-05-01",
+                    "tags": [
+                        {"name": "Romance", "rating": 2.5, "spoiler": 0},
+                        {"name": "Spoiler Tag", "rating": 3, "spoiler": 1},
+                    ],
+                }
+            ),
+        )
+        idle = Game(title="Idle Game", exe_path="/home/user/idle.exe", played_seconds=0)
+        profile = ai.build_profile([game, idle], {"sessions": 2})
+        raw = json.dumps(profile, ensure_ascii=False)
+        self.assertNotIn("/home/user", raw)
+        self.assertNotIn("my private note", raw)
+        self.assertEqual(profile["summary"]["total_games"], 2)
+        self.assertEqual(profile["summary"]["played_games"], 1)
+        self.assertEqual(profile["summary"]["completed_games"], 1)
+        self.assertEqual(profile["summary"]["total_hours"], 1.5)
+        self.assertEqual(profile["summary"]["sessions"], 2)
+        played = next(row for row in profile["games"] if row["title"] == "Secret Game")
+        self.assertEqual(played["hours"], 1.5)
+        self.assertEqual(played["tags"], ["Romance"])
+        self.assertEqual(played["year"], "2020")
+        messages = ai.build_messages(profile)
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertIn("毒舌", messages[0]["content"])
+        self.assertIn("Secret Game", messages[1]["content"])
+
+    def test_chat_completion_request_and_response(self):
+        from unittest import mock
+
+        from galmanager import ai
+
+        class FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self.body = body
+
+            def read(self) -> bytes:
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        body = json.dumps(
+            {"choices": [{"message": {"content": "  犀利锐评  "}}]},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        with mock.patch(
+            "galmanager.ai.urllib.request.urlopen", return_value=FakeResponse(body)
+        ) as mocked:
+            text = ai.chat_completion(
+                "https://example.com/v1",
+                "test-model",
+                "sk-test",
+                [{"role": "user", "content": "hi"}],
+            )
+            self.assertEqual(text, "犀利锐评")
+            request = mocked.call_args.args[0]
+            self.assertEqual(
+                request.full_url, "https://example.com/v1/chat/completions"
+            )
+            self.assertEqual(request.get_header("Authorization"), "Bearer sk-test")
+            payload = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(payload["model"], "test-model")
+            self.assertEqual(payload["messages"][0]["content"], "hi")
+
+        with self.assertRaises(ai.AIError):
+            ai.chat_completion("", "m", "k", [])
+        with self.assertRaises(ai.AIError):
+            ai.chat_completion("https://example.com/v1", "m", "", [])
+
+    def test_chat_completion_surfaces_http_error(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        from galmanager import ai
+
+        error = urllib.error.HTTPError(
+            "https://example.com/v1/chat/completions",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(
+                json.dumps({"error": {"message": "Invalid API key"}}).encode("utf-8")
+            ),
+        )
+        with mock.patch("galmanager.ai.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(ai.AIError) as ctx:
+                ai.chat_completion(
+                    "https://example.com/v1", "m", "bad", [{"role": "user"}]
+                )
+        self.assertIn("401", str(ctx.exception))
+        self.assertIn("Invalid API key", str(ctx.exception))
+
+    def test_markdown_to_pango_escapes_and_formats(self):
+        from galmanager import ai
+
+        markup = ai.markdown_to_pango(
+            "## 标题\n**粗体** *斜体* `code` <script>alert(1)</script>\n- 列表"
+        )
+        self.assertIn('<span weight="bold" size="large">标题</span>', markup)
+        self.assertIn("<b>粗体</b>", markup)
+        self.assertIn("<i>斜体</i>", markup)
+        self.assertIn("<tt>code</tt>", markup)
+        self.assertIn("&lt;script&gt;", markup)
+        self.assertNotIn("<script>", markup)
+        self.assertIn("• 列表", markup)
 
 
 class LauncherTests(unittest.TestCase):

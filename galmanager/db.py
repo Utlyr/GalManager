@@ -378,6 +378,58 @@ class Library:
                 buckets[key] += int(row["duration"] or 0)
         return list(buckets.items())
 
+    def play_habits(self) -> dict:
+        """Aggregate session timings into playful habit insights."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT started_at, duration FROM sessions WHERE ended_at IS NOT NULL"
+            ).fetchall()
+        count = 0
+        total = 0
+        longest = 0
+        weekdays = [0] * 7
+        periods = {"凌晨": 0, "上午": 0, "下午": 0, "晚上": 0}
+        days: set[str] = set()
+        for row in rows:
+            started = int(row["started_at"] or 0)
+            duration = max(0, int(row["duration"] or 0))
+            count += 1
+            total += duration
+            if duration > longest:
+                longest = duration
+            local = time.localtime(started)
+            weekdays[local.tm_wday] += duration
+            hour = local.tm_hour
+            if hour < 6:
+                periods["凌晨"] += duration
+            elif hour < 12:
+                periods["上午"] += duration
+            elif hour < 18:
+                periods["下午"] += duration
+            else:
+                periods["晚上"] += duration
+            days.add(time.strftime("%Y-%m-%d", local))
+        names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        top_weekday = "—"
+        if count:
+            index = max(range(7), key=lambda i: weekdays[i])
+            top_weekday = names[index]
+        top_period = "—"
+        if count and any(periods.values()):
+            top_period = max(periods, key=lambda key: periods[key])
+        return {
+            "sessions": count,
+            "tracked_seconds": total,
+            "longest": longest,
+            "average": total // count if count else 0,
+            "active_days": len(days),
+            "weekdays": weekdays,
+            "weekday_names": names,
+            "top_weekday": top_weekday,
+            "periods": periods,
+            "top_period": top_period,
+        }
+
     def overall_stats(self) -> dict:
         with self._lock:
             row = self._db.execute(
