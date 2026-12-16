@@ -60,6 +60,10 @@
 | --- | --- |
 | ![游玩统计](docs/screenshot-stats.png) | ![AI 锐评](docs/screenshot-ai-roast.png) |
 
+### 会社分类
+
+![会社分类](docs/screenshot-brands.png)
+
 ### 角色资料（月幕 Galgame）
 
 ![角色资料](docs/screenshot-characters.png)
