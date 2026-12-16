@@ -284,6 +284,15 @@ class YmgalClient:
         character = data.get("character")
         return character if isinstance(character, dict) else {}
 
+    def organization_detail(self, org_id: str | int, force: bool = False) -> dict:
+        data = self._get_data(
+            "/open/archive", {"orgId": str(org_id)}, self.cache_ttl * 4, force
+        )
+        if not isinstance(data, dict):
+            return {}
+        organization = data.get("org")
+        return organization if isinstance(organization, dict) else {}
+
 
 class _Unauthorized(Exception):
     pass
@@ -456,6 +465,39 @@ def usable_image(url) -> str:
     return value
 
 
+def _build_organization(org: dict) -> dict:
+    if not isinstance(org, dict):
+        return {}
+    org_id = str(org.get("orgId") or "").strip()
+    name = str(org.get("name") or "").strip()
+    chinese_name = str(org.get("chineseName") or "").strip()
+    image = usable_image(org.get("mainImg"))
+    if not (org_id or name or chinese_name or image):
+        return {}
+    websites: list[dict] = []
+    for entry in org.get("website") or []:
+        if not isinstance(entry, dict):
+            continue
+        link = entry.get("link")
+        if isinstance(link, str) and link.strip():
+            websites.append(
+                {
+                    "title": str(entry.get("title") or "").strip(),
+                    "link": link.strip(),
+                }
+            )
+    return {
+        "orgId": org_id,
+        "name": name,
+        "chineseName": chinese_name,
+        "image": image,
+        "introduction": clean_ymgal_text(org.get("introduction") or ""),
+        "country": str(org.get("country") or ""),
+        "website": websites[:6],
+        "url": f"{SITE_URL}/oa{org_id}" if org_id else "",
+    }
+
+
 def _build_character(
     relation: dict, base: dict, detail: dict, pid_map: dict
 ) -> dict:
@@ -538,6 +580,15 @@ def fetch_ymgal_details(
         characters.append(_build_character(relation, base, detail, pid_map))
 
     real_gid = str(game_info.get("gid") or gid)
+    organization: dict = {}
+    developer_id = game_info.get("developerId")
+    if developer_id not in (None, "", 0, "0"):
+        try:
+            organization = _build_organization(
+                client.organization_detail(developer_id, force=force)
+            )
+        except YmgalError:
+            organization = {}
     return {
         "status": "ok",
         "gid": real_gid,
@@ -549,6 +600,7 @@ def fetch_ymgal_details(
         "fetched_at": int(time.time()),
         "error": "",
         "characters": characters,
+        "organization": organization,
     }
 
 
@@ -568,6 +620,7 @@ def fetch_ymgal_for_gid(
             "fetched_at": int(time.time()),
             "error": str(exc),
             "characters": [],
+            "organization": {},
         }
 
 
@@ -579,12 +632,15 @@ def block_needs_fetch(block, now: int | None = None) -> bool:
     status = block.get("status")
     age = now - int(block.get("fetched_at") or 0)
     if status == "ok":
-        if not isinstance(block.get("characters"), list):
-            return True
         if block.get("refresh_error"):
             error_age = now - int(block.get("error_at") or 0)
             if error_age < ERROR_RETRY_TTL:
                 return False
+        if not isinstance(block.get("characters"), list):
+            return True
+        # Older cached blocks predate brand/organization data.
+        if "organization" not in block:
+            return True
         return age >= GAME_CHARACTERS_TTL
     if status == "not_found":
         return age >= NOT_FOUND_TTL
@@ -616,8 +672,16 @@ def fetch_ymgal_for_game(client: YmgalClient, game, force: bool = False) -> dict
                     "fetched_at": int(time.time()),
                     "error": "",
                     "characters": [],
+                    "organization": {},
                 }
         result = fetch_ymgal_details(client, gid, title_hint=title_hint, force=force)
+        if (
+            not result.get("organization")
+            and isinstance(existing, dict)
+            and isinstance(existing.get("organization"), dict)
+            and existing.get("organization")
+        ):
+            result["organization"] = existing["organization"]
         result["status"] = "ok"
         return result
     except YmgalError as exc:
@@ -636,6 +700,7 @@ def fetch_ymgal_for_game(client: YmgalClient, game, force: bool = False) -> dict
             "fetched_at": int(time.time()),
             "error": str(exc),
             "characters": [],
+            "organization": {},
         }
 
 

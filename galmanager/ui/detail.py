@@ -235,6 +235,9 @@ class GameDetailPage(Adw.NavigationPage):
         main_col.append(self._build_notes(game))
         main_col.append(self._build_characters(game))
 
+        brand = self._build_brand(game)
+        if brand is not None:
+            side_col.append(brand)
         tags = self._build_tags(game)
         if tags is not None:
             side_col.append(tags)
@@ -455,12 +458,10 @@ class GameDetailPage(Adw.NavigationPage):
                 text = f"平均时长 {hours:.1f} 小时" if hours < 100 else f"平均时长 {hours:.0f} 小时"
                 chips_box.append(chip(text))
                 has_chip = True
-            devs = [d for d in (meta.get("developers") or []) if isinstance(d, dict)]
-            if devs:
-                name = devs[0].get("original") or devs[0].get("name") or ""
-                if name:
-                    chips_box.append(chip(f"开发商 {name}"))
-                    has_chip = True
+        brand_primary, brand_original = self._brand_display(game)
+        if brand_primary or brand_original:
+            chips_box.append(chip(f"品牌 {brand_primary or brand_original}"))
+            has_chip = True
         if game.completed:
             done_text = "✓ 已通关"
             if game.completed_at:
@@ -828,6 +829,111 @@ class GameDetailPage(Adw.NavigationPage):
             return None
         block = game.meta.get("ymgal")
         return block if isinstance(block, dict) else None
+
+    @staticmethod
+    def _ymgal_organization(game: Game | None) -> dict:
+        block = GameDetailPage._ymgal_block(game)
+        if not isinstance(block, dict):
+            return {}
+        organization = block.get("organization")
+        return organization if isinstance(organization, dict) else {}
+
+    def _brand_display(self, game: Game) -> tuple[str, str]:
+        """Return (display name, original name) for the brand/developer."""
+        organization = self._ymgal_organization(game)
+        primary = str(organization.get("chineseName") or "").strip()
+        original = str(organization.get("name") or "").strip()
+        if primary or original:
+            return primary or original, original
+        devs = [d for d in (game.meta.get("developers") or []) if isinstance(d, dict)]
+        if devs:
+            name = str(devs[0].get("name") or "").strip()
+            orig = str(devs[0].get("original") or "").strip()
+            return orig or name, orig or name
+        return "", ""
+
+    def _build_brand(self, game: Game) -> Gtk.Widget | None:
+        organization = self._ymgal_organization(game)
+        primary = str(organization.get("chineseName") or "").strip()
+        original = str(organization.get("name") or "").strip()
+        display_name = primary or original
+        image_url = str(organization.get("image") or "").strip()
+        url = str(organization.get("url") or "").strip()
+        if not (display_name or original or image_url):
+            return None
+
+        panel = self._panel("pink")
+        actions: list[Gtk.Widget] = []
+        if url:
+            link_btn = Gtk.Button.new_from_icon_name("go-next-symbolic")
+            link_btn.set_tooltip_text("在月幕 Galgame 查看品牌")
+            link_btn.add_css_class("flat")
+            link_btn.set_valign(Gtk.Align.CENTER)
+            link_btn.connect("clicked", lambda _b, target=url: open_uri(target))
+            actions.append(link_btn)
+        panel.append(
+            self._panel_header(
+                "品牌",
+                "月幕 Galgame" if image_url else "",
+                actions,
+                icon="starred-symbolic",
+                tone="pink",
+            )
+        )
+
+        if image_url:
+            logo = AdaptiveImage(
+                max_width=300,
+                max_height=180,
+                radius=14,
+                seed=original or display_name,
+                placeholder_width=240,
+                placeholder_height=120,
+                css_class="brand-image",
+            )
+            frame = Gtk.Box()
+            frame.add_css_class("brand-logo-frame")
+            frame.set_halign(Gtk.Align.CENTER)
+            frame.set_valign(Gtk.Align.CENTER)
+            overlay = Gtk.Overlay()
+            overlay.set_child(logo)
+            glyph = Gtk.Label(label=(original or display_name)[:1])
+            glyph.add_css_class("title-xl")
+            glyph.set_opacity(0.45)
+            glyph.set_halign(Gtk.Align.CENTER)
+            glyph.set_valign(Gtk.Align.CENTER)
+            overlay.add_overlay(glyph)
+
+            def deliver(texture, target=logo, placeholder=glyph) -> None:
+                if texture is not None:
+                    target.set_texture(texture)
+                    placeholder.set_visible(False)
+                else:
+                    target.set_texture(None)
+
+            self.app.ensure_image(image_url, deliver)
+            make_clickable(
+                overlay,
+                lambda t=logo, n=original or display_name: self._show_image(
+                    t.get_texture(), n, "月幕 Galgame 品牌"
+                ),
+                tooltip="点击查看品牌大图",
+            )
+            frame.append(overlay)
+            panel.append(frame)
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text_box.set_halign(Gtk.Align.CENTER)
+        if display_name:
+            name_label = label(display_name, "brand-name", wrap=True, selectable=True)
+            name_label.set_halign(Gtk.Align.CENTER)
+            text_box.append(name_label)
+        if original and original != display_name:
+            original_label = label(original, "small", "dim", wrap=True, selectable=True)
+            original_label.set_halign(Gtk.Align.CENTER)
+            text_box.append(original_label)
+        panel.append(text_box)
+        return panel
 
     def _maybe_fetch_ymgal(self) -> None:
         if self._game is None or self._ymgal_loading:

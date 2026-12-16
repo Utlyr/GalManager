@@ -30,6 +30,8 @@ class FakeClient:
         self.search_results: dict[str, list[dict]] = {}
         self.game = {}
         self.characters: dict[str, dict] = {}
+        self.organizations: dict[str, dict] = {}
+        self.organization_error: Exception | None = None
         self.calls: list[tuple] = []
         self.error: Exception | None = None
 
@@ -50,6 +52,14 @@ class FakeClient:
         if self.error:
             raise self.error
         return self.characters.get(str(cid), {})
+
+    def organization_detail(self, org_id, force: bool = False):
+        self.calls.append(("organization", str(org_id)))
+        if self.error:
+            raise self.error
+        if self.organization_error:
+            raise self.organization_error
+        return self.organizations.get(str(org_id), {})
 
 
 class YmgalTests(unittest.TestCase):
@@ -203,6 +213,73 @@ class YmgalTests(unittest.TestCase):
         self.assertEqual(chars[2]["cvName"], "")
         self.assertEqual(chars[2]["gender"], "男")
         self.assertEqual(chars[2]["birthday"], "")
+
+    def test_fetch_details_includes_organization_brand_logo(self):
+        client = FakeClient()
+        client.game = {
+            "game": {
+                "gid": 11043,
+                "name": "魔法使いの夜",
+                "chineseName": "魔法使之夜",
+                "developerId": 10034,
+                "characters": [],
+            },
+            "cidMapping": {},
+            "pidMapping": {},
+        }
+        client.organizations["10034"] = {
+            "orgId": 10034,
+            "name": "Type-Moon",
+            "chineseName": "型月",
+            "mainImg": "https://cdn.example/typemoon.webp",
+            "introduction": "制作公司。",
+            "country": "ja",
+            "website": [{"title": "homepage", "link": "http://www.typemoon.com/"}],
+        }
+        result = ymgal.fetch_ymgal_details(client, 11043)
+        org = result["organization"]
+        self.assertIn(("organization", "10034"), client.calls)
+        self.assertEqual(org["orgId"], "10034")
+        self.assertEqual(org["name"], "Type-Moon")
+        self.assertEqual(org["chineseName"], "型月")
+        self.assertEqual(org["image"], "https://cdn.example/typemoon.webp")
+        self.assertEqual(org["url"], "https://www.ymgal.games/oa10034")
+        self.assertEqual(org["website"][0]["link"], "http://www.typemoon.com/")
+        self.assertEqual(org["introduction"], "制作公司。")
+
+    def test_organization_default_image_filtered_and_failure_is_tolerated(self):
+        client = FakeClient()
+        client.game = {
+            "game": {"gid": 1, "developerId": 5, "characters": []},
+            "cidMapping": {},
+            "pidMapping": {},
+        }
+        client.organizations["5"] = {
+            "orgId": 5,
+            "name": "Brand",
+            "mainImg": "https://cdn.ymgal.games/archive/def_img.webp",
+        }
+        result = ymgal.fetch_ymgal_details(client, 1)
+        self.assertEqual(result["organization"]["image"], "")
+        self.assertEqual(result["organization"]["url"], "https://www.ymgal.games/oa5")
+
+        client2 = FakeClient()
+        client2.game = client.game
+        client2.organization_error = ymgal.YmgalError("机构接口失败")
+        result2 = ymgal.fetch_ymgal_details(client2, 1)
+        self.assertEqual(result2["status"], "ok")
+        self.assertEqual(result2["organization"], {})
+
+    def test_block_needs_fetch_for_blocks_without_organization(self):
+        old_block = {
+            "status": "ok",
+            "gid": "11043",
+            "fetched_at": int(time.time()),
+            "characters": [],
+        }
+        self.assertTrue(ymgal.block_needs_fetch(old_block))
+        new_block = dict(old_block, organization={})
+        self.assertFalse(ymgal.block_needs_fetch(new_block))
 
     def test_fetch_for_game_caches_not_found_and_preserves_stale_on_error(self):
         client = FakeClient()

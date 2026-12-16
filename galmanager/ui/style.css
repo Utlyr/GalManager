@@ -624,6 +624,16 @@ button.stop-button {
   border-color: alpha(#ff8fab, 0.45);
   box-shadow: 0 8px 22px alpha(#ff8fab, 0.24);
 }
+.brand-logo-frame {
+  padding: 10px;
+  border-radius: 16px;
+  background-color: alpha(#ffffff, 0.62);
+  border: 1px solid alpha(#ff8fab, 0.20);
+}
+.brand-name {
+  font-weight: 800;
+  font-size: 1.08em;
+}
 .character-card {
   border-radius: 16px;
   padding: 12px;
