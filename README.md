@@ -125,7 +125,21 @@ python3 -m galmanager /path/to/game.exe
 ./package-appimage.sh --install
 ```
 
-AppImage 为瘦打包：包含 GalManager 自身源码、图标与 desktop 文件，GTK4 / libadwaita / PyGObject 由系统提供。详细参数：
+AppImage 为瘦打包：包含 GalManager 自身源码、图标与 desktop 文件，GTK4 / libadwaita / PyGObject 由系统提供。
+
+如果需要**下载后直接运行**（目标机器没有安装 GTK4 / libadwaita / PyGObject），使用自带运行时打包脚本：
+
+```bash
+# 生成 dist/GalManager-0.1.0-x86_64-bundled.AppImage（约 76 MB，附 .sha256）
+./package-appimage-bundled.sh
+
+# 可选：一并安装到 ~/AppImages（galmanager-bundled 命令与应用菜单）
+./package-appimage-bundled.sh --install
+```
+
+自带运行时版本会打包 Python、PyGObject、pycairo、GTK4、libadwaita、GI typelib、GSettings schema、Adwaita 图标与 Glycin/GdkPixbuf 图片加载器；目标机器只需 glibc（不低于打包机版本）、图形驱动、字体和 Wine。它只能为打包机当前架构生成产物。
+
+瘦包详细参数：
 
 | 参数 | 说明 |
 | --- | --- |
@@ -288,7 +302,8 @@ galmanager/
 data/                   # desktop 文件与应用图标
 docs/                   # README 效果图
 tests/                  # unittest 测试
-package-appimage.sh     # AppImage 一键打包
+package-appimage.sh     # AppImage 一键打包（瘦包）
+package-appimage-bundled.sh  # AppImage 一键打包（内置 Python/GTK4 运行时）
 install.sh / run.sh
 ```
 
