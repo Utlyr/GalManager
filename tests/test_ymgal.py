@@ -270,6 +270,19 @@ class YmgalTests(unittest.TestCase):
         self.assertEqual(result2["status"], "ok")
         self.assertEqual(result2["organization"], {})
 
+    def test_fetch_organization_for_gid_only_queries_game_and_org(self):
+        client = FakeClient()
+        client.game = {"game": {"gid": 11043, "developerId": 10034}}
+        client.organizations["10034"] = {
+            "orgId": 10034,
+            "name": "Type-Moon",
+            "mainImg": "https://cdn.example/typemoon.webp",
+        }
+        org = ymgal.fetch_ymgal_organization_for_gid(client, 11043)
+        self.assertEqual(org["name"], "Type-Moon")
+        self.assertEqual(org["image"], "https://cdn.example/typemoon.webp")
+        self.assertFalse(any(call[0] == "character" for call in client.calls))
+
     def test_block_needs_fetch_for_blocks_without_organization(self):
         old_block = {
             "status": "ok",

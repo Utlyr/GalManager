@@ -604,6 +604,26 @@ def fetch_ymgal_details(
     }
 
 
+def fetch_ymgal_organization_for_gid(
+    client: YmgalClient,
+    gid: str | int,
+    force: bool = False,
+) -> dict:
+    """Fetch only the brand/organization of an already matched YMGAL game."""
+    data = client.game_detail(gid, force=force)
+    game_info = data.get("game") if isinstance(data, dict) else None
+    if not isinstance(game_info, dict):
+        return {}
+    developer_id = game_info.get("developerId")
+    if developer_id in (None, "", 0, "0"):
+        return {}
+    try:
+        organization = client.organization_detail(developer_id, force=force)
+    except YmgalError:
+        return {}
+    return _build_organization(organization)
+
+
 def fetch_ymgal_for_gid(
     client: YmgalClient,
     gid: str | int,

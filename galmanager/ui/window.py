@@ -10,11 +10,13 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from .. import __version__
+from ..brands import Brand
 from ..launcher import LaunchError
 from ..models import Game, format_duration
 from ..service import preferred_title
 from ..ymgal import merge_ymgal_into_meta
 from .add_dialog import AddGameDialog
+from .brands import BrandGamesPage, BrandsPage
 from .detail import GameDetailPage
 from .edit_dialog import EditGameDialog, NoteEditorDialog, PlaytimeDialog
 from .library import LibraryPage
@@ -35,6 +37,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._detail_page: GameDetailPage | None = None
         self._stats_page: StatsPage | None = None
+        self._brands_page: BrandsPage | None = None
         self._detail_page_id: int | None = None
 
         self._nav = Adw.NavigationView()
@@ -141,12 +144,28 @@ class MainWindow(Adw.ApplicationWindow):
         self._stats_page.refresh()
         self._nav.push_by_tag("stats")
 
+    def show_brands(self) -> None:
+        if self._brands_page is None:
+            self._brands_page = BrandsPage(self.app)
+            self._nav.add(self._brands_page)
+        self._brands_page.refresh()
+        self._nav.push_by_tag("brands")
+
+    def show_brand_games(self, brand: Brand) -> None:
+        self._nav.push(BrandGamesPage(self.app, brand))
+
     def _on_nav_popped(self, _nav, page) -> None:
         if page is self._stats_page:
             self._stats_page = None
+        elif page is self._brands_page:
+            self._brands_page = None
         elif page is self._detail_page:
             self._detail_page = None
             self._detail_page_id = None
+
+    def _refresh_brands_if_visible(self) -> None:
+        if self._brands_page is not None and self._nav.get_visible_page() is self._brands_page:
+            self._brands_page.refresh()
 
     def _visible_detail(self) -> GameDetailPage | None:
         page = self._nav.get_visible_page()
@@ -315,6 +334,7 @@ class MainWindow(Adw.ApplicationWindow):
                 changes["cover_path"] = cover_path
             self.app.library.update_game(game_id, **changes)
             self._library.refresh()
+            self._refresh_brands_if_visible()
             if self._detail_page is not None and self._detail_page_id == game_id:
                 self._detail_page.refresh()
             if announce:
@@ -393,6 +413,7 @@ class MainWindow(Adw.ApplicationWindow):
         def done(updated: int) -> None:
             self.app.clear_image_caches()
             self._library.refresh()
+            self._refresh_brands_if_visible()
             if self._detail_page is not None:
                 self._detail_page.refresh()
             self.toast(f"封面已刷新（{updated} 个）")
@@ -466,6 +487,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._detail_page.refresh()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
             self._stats_page.refresh()
+        self._refresh_brands_if_visible()
         if game is not None:
             if exit_code not in (0, None):
                 self.toast(f"「{game.display_title}」已结束（退出码 {exit_code}）· 本次 {format_duration(duration)}", 5)
@@ -500,6 +522,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_game_changed(self, game_id: int, message: str | None = None) -> None:
         self._library.refresh()
+        self._refresh_brands_if_visible()
         if self._detail_page is not None and self._detail_page_id == game_id:
             self._detail_page.refresh()
         game = self.app.library.get_game(game_id)
@@ -510,6 +533,7 @@ class MainWindow(Adw.ApplicationWindow):
         self, game_id: int | None = None, message: str | None = None
     ) -> None:
         self._library.refresh()
+        self._refresh_brands_if_visible()
         if self._detail_page is not None and (
             game_id is None or self._detail_page_id == game_id
         ):
@@ -519,6 +543,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_settings_changed(self) -> None:
         self._library.refresh()
+        self._refresh_brands_if_visible()
         if self._detail_page is not None:
             self._detail_page.refresh()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
