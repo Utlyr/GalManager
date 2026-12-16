@@ -120,6 +120,7 @@ class LibraryPage(Adw.NavigationPage):
         self.app = app
         self._games: list[Game] = []
         self._cards: dict[int, GameCard] = {}
+        self._rendered_layout: tuple[int, int, int] | None = None
         self._search_text = ""
         self._category = "all"
         self._nav_buttons: dict[str, Gtk.Button] = {}
@@ -758,9 +759,49 @@ class LibraryPage(Adw.NavigationPage):
             columns = 5
         return max(self.MIN_COLUMNS, min(self.MAX_COLUMNS, columns))
 
-    def _apply_grid_metrics(self, columns: int) -> None:
+    # (column spacing, horizontal margin) pairs tried from roomy to tight.
+    GRID_METRIC_STEPS: tuple[tuple[int, int], ...] = (
+        (10, 18),
+        (8, 12),
+        (6, 10),
+        (4, 8),
+    )
+
+    def _available_grid_width(self) -> int:
+        width = self.get_width()
+        paned = self._sidebar_paned
+        if width > 0 and paned is not None:
+            return max(0, width - paned.get_position())
+        try:
+            width = int(self.app.settings.get("window_width") or 1180)
+        except (TypeError, ValueError):
+            width = 1180
+        try:
+            sidebar = int(
+                self.app.settings.get("sidebar_width") or SIDEBAR_DEFAULT_WIDTH
+            )
+        except (TypeError, ValueError):
+            sidebar = SIDEBAR_DEFAULT_WIDTH
+        return max(0, width - sidebar)
+
+    def _grid_layout(self) -> tuple[int, int, int]:
+        """Return (columns, column_spacing, margin) that fit the main area."""
+        desired = self._columns()
+        available = self._available_grid_width()
+        cell = GameCard.FRAME_WIDTH
+        if available <= 0:
+            return desired, self.GRID_METRIC_STEPS[0][0], self.GRID_METRIC_STEPS[0][1]
+        for spacing, margin in self.GRID_METRIC_STEPS:
+            fit = int((available - 2 * margin + spacing) // (cell + spacing))
+            if fit >= desired:
+                return desired, spacing, margin
+        spacing, margin = self.GRID_METRIC_STEPS[-1]
+        fit = int((available - 2 * margin + spacing) // (cell + spacing))
+        return max(self.MIN_COLUMNS, min(desired, fit)), spacing, margin
+
+    def _apply_grid_metrics(self, columns: int, spacing: int, margin: int) -> None:
         cell_width = GameCard.FRAME_WIDTH
-        grid_width = columns * cell_width + (columns - 1) * 10 + 36
+        grid_width = columns * cell_width + (columns - 1) * spacing + 2 * margin
         self._clamp.set_maximum_size(max(1080, grid_width))
         self._clamp.set_tightening_threshold(max(900, grid_width - 88))
 
@@ -776,8 +817,12 @@ class LibraryPage(Adw.NavigationPage):
     def _rebuild_cards(self) -> None:
         self._title_widget.set_title(self._category_title())
         visible = self._filtered_sorted()
-        columns = self._columns()
-        self._apply_grid_metrics(columns)
+        columns, spacing, margin = self._grid_layout()
+        self._grid.set_column_spacing(spacing)
+        self._grid.set_margin_start(margin)
+        self._grid.set_margin_end(margin)
+        self._apply_grid_metrics(columns, spacing, margin)
+        self._rendered_layout = (columns, spacing, margin)
         clear_container(self._grid)
         self._cards.clear()
         # Start decoding the visible covers in the background before the
@@ -815,6 +860,11 @@ class LibraryPage(Adw.NavigationPage):
 
     # ------------------------------------------------------------------
     def tick(self) -> None:
+        # Re-fit the grid when the window or sidebar was resized.
+        if self._games and self.get_mapped():
+            layout = self._grid_layout()
+            if layout != self._rendered_layout:
+                self._rebuild_cards()
         # Only running cards need a timer refresh; avoid touching every card
         # once per second while the user is scrolling.
         for game_id in self.app.launcher.running_ids():

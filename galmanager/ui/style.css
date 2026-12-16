@@ -1,11 +1,9 @@
 /* ------------------------------------------------------------------
- * GalManager — refined pastel design system (light & dark friendly)
+ * GalManager — pastel anime design (light & dark friendly)
  *
- * Design language:
- *  - flat surfaces + hairline borders; gradients only for focal CTAs
- *  - one accent (rose) for interactive emphasis, pastels as tints
- *  - radius scale 12 / 16 / 18 / 24, full-round for pills
- *  - hover-reveal layers fade via CSS transitions
+ * Pink-dominant pastel palette with soft gradients; the newer layout
+ * keeps flat spacing and hairline borders while restoring the pink
+ * gradient backdrop, sidebar, active nav and tinted panels.
  * ------------------------------------------------------------------ */
 
 @define-color gm_pink #ff8fab;
@@ -15,11 +13,14 @@
 @define-color gm_peach #ffb38a;
 @define-color gm_ink #150a20;
 
-/* ---- page background: flat with a whisper of ambient pastel ------- */
+/* ---- page background: pink → lavender → mint pastel gradient ------ */
 window.gm-window {
-  background-image:
-    radial-gradient(at 12% -12%, alpha(#ffd6e7, 0.10), transparent 52%),
-    radial-gradient(at 96% 6%, alpha(#d9c6ff, 0.07), transparent 44%);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffd6e7, 0.17),
+    alpha(#e5d9ff, 0.12) 46%,
+    alpha(#d5f6ec, 0.13)
+  );
 }
 .library-root {
   background: transparent;
@@ -27,20 +28,25 @@ window.gm-window {
 /* Draggable divider between the sidebar and the library area. */
 paned.sidebar-paned > separator {
   min-width: 5px;
-  background-color: transparent;
+  background-color: alpha(#ff8fab, 0.20);
   background-image: none;
   border-radius: 999px;
   margin-top: 10px;
   margin-bottom: 10px;
 }
 paned.sidebar-paned > separator:hover {
-  background-color: alpha(#ff8fab, 0.45);
+  background-color: alpha(#ff8fab, 0.55);
 }
 
-/* ---- sidebar: flat tint block ------------------------------------- */
+/* ---- sidebar: pink pastel gradient -------------------------------- */
 .sidebar {
-  background-color: alpha(currentColor, 0.035);
-  border-right: 1px solid alpha(currentColor, 0.07);
+  background-image: linear-gradient(
+    180deg,
+    alpha(#ffc8dd, 0.26),
+    alpha(#d9c6ff, 0.15) 55%,
+    alpha(#bdeee2, 0.18)
+  );
+  border-right: 1px solid alpha(currentColor, 0.08);
 }
 .brand-title {
   font-weight: 800;
@@ -67,7 +73,12 @@ paned.sidebar-paned > separator:hover {
   background-color: alpha(currentColor, 0.06);
 }
 .nav-item.active {
-  background-color: alpha(#ff8fab, 0.16);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.28),
+    alpha(#b8a1ff, 0.20)
+  );
+  box-shadow: 0 4px 14px alpha(#ff8fab, 0.18);
   font-weight: 700;
 }
 .nav-item.active image {
@@ -76,8 +87,13 @@ paned.sidebar-paned > separator:hover {
 
 /* ---- overview strip (compact single row) --------------------------- */
 .overview-strip {
-  background-color: alpha(currentColor, 0.035);
-  border: 1px solid alpha(currentColor, 0.07);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.14),
+    alpha(#ffd6e7, 0.08) 46%,
+    alpha(#b8a1ff, 0.08)
+  );
+  border: 1px solid alpha(#ff8fab, 0.16);
   border-radius: 14px;
   padding: 8px 16px;
 }
@@ -99,13 +115,13 @@ paned.sidebar-paned > separator:hover {
 .overview-sep {
   min-width: 1px;
   min-height: 16px;
-  background-color: alpha(currentColor, 0.10);
+  background-color: alpha(#ff8fab, 0.22);
 }
 
 /* ---- filter dock (capsule) ----------------------------------------- */
 .filter-dock {
-  background-color: alpha(currentColor, 0.04);
-  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(#ff8fab, 0.045);
+  border: 1px solid alpha(#ff8fab, 0.12);
   border-radius: 999px;
   padding: 6px 10px 6px 14px;
 }
@@ -318,8 +334,8 @@ button.card-play image {
 /* ---- detail page hero: blurred cover bleed + glass info ------------- */
 .hero {
   border-radius: 24px;
-  border: 1px solid alpha(currentColor, 0.10);
-  box-shadow: 0 16px 40px alpha(black, 0.22);
+  border: 1px solid alpha(#ff8fab, 0.28);
+  box-shadow: 0 16px 40px alpha(#ff8fab, 0.16);
 }
 .hero-bg {
   border-radius: 24px;
@@ -379,9 +395,9 @@ button.card-play image {
 .hero-stats {
   border-radius: 18px;
   padding: 14px;
-  border: 1px solid alpha(#ffffff, 0.16);
-  background-color: alpha(#150a20, 0.40);
-  box-shadow: none;
+  border: 1px solid alpha(#ff8fab, 0.34);
+  background-color: alpha(#2a1226, 0.44);
+  box-shadow: 0 6px 20px alpha(#b8a1ff, 0.14);
 }
 .hero-eyebrow {
   font-size: 0.72em;
@@ -426,13 +442,49 @@ button.card-play image {
   background-color: alpha(#ffffff, 0.18);
 }
 
-/* ---- detail panels: flat surface + hairline border ------------------ */
+/* ---- detail panels: pastel-tinted surfaces -------------------------- */
 .detail-panel {
   border-radius: 18px;
   padding: 16px 18px;
   border: 1px solid alpha(currentColor, 0.08);
   background-color: alpha(currentColor, 0.03);
   box-shadow: none;
+}
+.detail-panel.tone-pink {
+  border-color: alpha(#ff8fab, 0.18);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#ff8fab, 0.07),
+    alpha(#ffd6e7, 0.03) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-lilac {
+  border-color: alpha(#b8a1ff, 0.20);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#b8a1ff, 0.075),
+    alpha(#e5d9ff, 0.03) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-mint {
+  border-color: alpha(#7bd8c0, 0.20);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#7bd8c0, 0.075),
+    alpha(#d5f6ec, 0.03) 55%,
+    transparent 100%
+  );
+}
+.detail-panel.tone-peach {
+  border-color: alpha(#ffb38a, 0.20);
+  background-image: linear-gradient(
+    145deg,
+    alpha(#ffb38a, 0.075),
+    alpha(#ffe3d1, 0.03) 55%,
+    transparent 100%
+  );
 }
 .panel-accent {
   border-radius: 999px;
@@ -483,8 +535,8 @@ button.card-play image {
 .detail-session-row {
   padding: 9px 11px;
   border-radius: 12px;
-  border: 1px solid alpha(currentColor, 0.06);
-  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(#b8a1ff, 0.13);
+  background-color: alpha(#b8a1ff, 0.07);
 }
 .detail-session-row:hover {
   border-color: alpha(#ffb38a, 0.32);
@@ -507,6 +559,11 @@ button.card-play image {
   border-radius: 999px;
   padding: 2px 9px;
   background-color: alpha(#7bd8c0, 0.20);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#7bd8c0, 0.22),
+    alpha(#b8a1ff, 0.12)
+  );
   color: #1f9d82;
   font-weight: 700;
   font-size: 0.78em;
@@ -570,13 +627,18 @@ button.stop-button {
 .character-card {
   border-radius: 16px;
   padding: 12px;
-  border: 1px solid alpha(#b8a1ff, 0.18);
-  background-color: alpha(currentColor, 0.035);
-  box-shadow: none;
+  border: 1px solid alpha(#b8a1ff, 0.16);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffd6e7, 0.24),
+    alpha(#e5d9ff, 0.18) 55%,
+    alpha(#d5f6ec, 0.16)
+  );
+  box-shadow: 0 3px 12px alpha(#b8a1ff, 0.08);
 }
 .character-card:hover {
   border-color: alpha(#ff8fab, 0.30);
-  background-color: alpha(#ff8fab, 0.05);
+  box-shadow: 0 8px 22px alpha(#b8a1ff, 0.16);
 }
 .character-name {
   font-weight: 800;
@@ -640,8 +702,12 @@ button.stop-button {
 .stat-tile {
   border-radius: 18px;
   padding: 18px 20px;
-  background-color: alpha(currentColor, 0.035);
-  border: 1px solid alpha(currentColor, 0.07);
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.15),
+    alpha(#b8a1ff, 0.09)
+  );
+  border: 1px solid alpha(#ff8fab, 0.12);
 }
 .stat-value {
   font-size: 1.7em;
@@ -846,7 +912,12 @@ progressbar.dist-progress.tag-mix > trough > progress {
   border-radius: 18px;
   padding: 16px 18px;
   border: 1px solid alpha(#ff8fab, 0.30);
-  background-color: alpha(#ff8fab, 0.07);
+  background-image: linear-gradient(
+    150deg,
+    alpha(#ff8fab, 0.17),
+    alpha(#b8a1ff, 0.13) 55%,
+    alpha(#7bd8c0, 0.10)
+  );
 }
 .ai-icon {
   border-radius: 10px;

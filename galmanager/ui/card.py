@@ -301,13 +301,16 @@ class GameCard(Gtk.Box):
             window.play_game(self.game)
 
     def _over_play_overlay(self, x: float, y: float) -> bool:
-        alloc = self._play_overlay.get_allocation()
-        if alloc.get_width() <= 0 or alloc.get_height() <= 0:
+        ok, rect = self._play_overlay.compute_bounds(self)
+        if not ok or rect is None:
             return False
-        return (
-            alloc.x <= x <= alloc.x + alloc.get_width()
-            and alloc.y <= y <= alloc.y + alloc.get_height()
-        )
+        width = rect.get_width()
+        height = rect.get_height()
+        if width <= 0 or height <= 0:
+            return False
+        left = rect.get_x()
+        top = rect.get_y()
+        return left <= x <= left + width and top <= y <= top + height
 
     def refresh(self, game: Game) -> None:
         """Update badges after the game record changed."""

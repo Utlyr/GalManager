@@ -336,10 +336,12 @@ class GameDetailPage(Adw.NavigationPage):
             bg.set_texture(texture)
 
     def _build_hero(self, game: Game) -> Gtk.Widget:
-        hero = Gtk.Overlay()
+        # Gtk.Grid lets several children share one cell: the backdrop and
+        # scrim fill the cell while the content drives its size, so the hero
+        # always fits its content without manual height measuring.
+        hero = Gtk.Grid()
         hero.add_css_class("hero")
         hero.set_hexpand(True)
-        hero.set_size_request(-1, 320 if self._wide_layout else 300)
 
         # Blurred cover bleed backdrop (Steam-style), with a readability scrim.
         bg = CoverImage(
@@ -353,7 +355,7 @@ class GameDetailPage(Adw.NavigationPage):
         bg.set_vexpand(True)
         bg.set_halign(Gtk.Align.FILL)
         bg.set_valign(Gtk.Align.FILL)
-        hero.set_child(bg)
+        hero.attach(bg, 0, 0, 1, 1)
         if game.cover_path or game.vndb_id:
             self._load_hero_background(game, bg)
         else:
@@ -363,7 +365,9 @@ class GameDetailPage(Adw.NavigationPage):
         scrim.add_css_class("hero-scrim")
         scrim.set_hexpand(True)
         scrim.set_vexpand(True)
-        hero.add_overlay(scrim)
+        scrim.set_halign(Gtk.Align.FILL)
+        scrim.set_valign(Gtk.Align.FILL)
+        hero.attach(scrim, 0, 0, 1, 1)
 
         content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
         content.add_css_class("hero-content")
@@ -371,6 +375,7 @@ class GameDetailPage(Adw.NavigationPage):
         content.set_margin_bottom(22)
         content.set_margin_start(24)
         content.set_margin_end(24)
+        hero.attach(content, 0, 0, 1, 1)
 
         cover_width, cover_height = (210, 294) if self._wide_layout else (184, 258)
         cover = CoverImage(
@@ -380,7 +385,7 @@ class GameDetailPage(Adw.NavigationPage):
             seed=game.vndb_id or game.exe_path,
             css_class="hero-cover",
         )
-        cover.set_valign(Gtk.Align.CENTER)
+        cover.set_valign(Gtk.Align.START)
         texture = self.app.cover_texture(game.cover_path) if game.cover_path else None
         if texture is not None:
             cover.set_texture(texture)
@@ -532,27 +537,6 @@ class GameDetailPage(Adw.NavigationPage):
         content.append(info)
         if self._wide_layout:
             content.append(self._build_hero_stats(stats))
-        hero.add_overlay(content)
-
-        # Gtk.Overlay sizes itself from the main child only; overlay content
-        # would spill out. Re-measure the content at its real width whenever
-        # it changes and grow the hero so the backdrop always contains it.
-        floor = 500 if self._wide_layout else 300
-        hero.set_size_request(-1, floor)
-
-        def fit_hero(*_args) -> bool:
-            width = content.get_width()
-            if width <= 0:
-                return False
-            natural_h = content.measure(Gtk.Orientation.VERTICAL, width)[1]
-            need = max(floor, int(natural_h))
-            req_w, req_h = hero.get_size_request()
-            if need != req_h:
-                hero.set_size_request(req_w, need)
-            return False
-
-        content.connect("notify::width", fit_hero)
-        GLib.timeout_add(250, fit_hero)
         return hero
 
     def _build_compact_stats(self, stats: dict) -> Gtk.Widget:
