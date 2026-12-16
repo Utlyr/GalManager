@@ -155,15 +155,8 @@ class LibraryPage(Adw.NavigationPage):
         header.pack_end(menu_button)
         header.pack_end(add_button)
 
-        # ---- overview tiles -------------------------------------------
-        self._overview = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self._overview.set_homogeneous(True)
-        self._overview.set_margin_top(14)
-        self._overview.set_margin_bottom(2)
-        self._overview.set_margin_start(18)
-        self._overview.set_margin_end(18)
-        for key, title, icon_name, tone in OVERVIEW_TILES:
-            self._overview.append(self._build_overview_tile(key, title, icon_name, tone))
+        # ---- overview strip (compact single row) -----------------------
+        self._overview = self._build_overview_strip()
 
         # ---- filter dock (capsule container) --------------------------
         self._filter_dock = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -386,24 +379,6 @@ class LibraryPage(Adw.NavigationPage):
         extra_box.append(prefs_button)
         sidebar.append(extra_box)
 
-        spacer = Gtk.Box()
-        spacer.set_vexpand(True)
-        sidebar.append(spacer)
-
-        summary = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        summary.add_css_class("sidebar-summary")
-        summary.set_margin_start(12)
-        summary.set_margin_end(12)
-        summary.set_margin_bottom(14)
-        summary_caption = Gtk.Label(label="已记录游玩时长", xalign=0.0)
-        summary_caption.add_css_class("tiny")
-        summary_caption.add_css_class("dim")
-        summary.append(summary_caption)
-        self._sidebar_summary = Gtk.Label(label="0 分钟", xalign=0.0)
-        self._sidebar_summary.set_wrap(True)
-        self._sidebar_summary.add_css_class("sidebar-total")
-        summary.append(self._sidebar_summary)
-        sidebar.append(summary)
         return sidebar
 
     def _make_nav_button(self, text: str, icon_name: str) -> Gtk.Button:
@@ -599,39 +574,40 @@ class LibraryPage(Adw.NavigationPage):
                 button.remove_css_class("active")
 
     # ------------------------------------------------------------------
-    # overview tiles
+    # overview strip
     # ------------------------------------------------------------------
-    def _build_overview_tile(
-        self, key: str, title: str, icon_name: str, tone: str
-    ) -> Gtk.Widget:
-        tile = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        tile.add_css_class("overview-card")
-        tile.add_css_class(tone)
-        icon_wrap = Gtk.Box()
-        icon_wrap.add_css_class("overview-icon")
-        icon_wrap.set_size_request(30, 30)
-        icon_wrap.set_halign(Gtk.Align.CENTER)
-        icon_wrap.set_valign(Gtk.Align.CENTER)
-        icon = Gtk.Image.new_from_icon_name(icon_name)
-        icon.set_pixel_size(16)
-        icon.set_halign(Gtk.Align.CENTER)
-        icon.set_valign(Gtk.Align.CENTER)
-        icon_wrap.append(icon)
-        tile.append(icon_wrap)
-
-        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        text_box.set_valign(Gtk.Align.CENTER)
-        text_box.set_hexpand(True)
-        value = Gtk.Label(label="—", xalign=0.0)
-        value.add_css_class("overview-value")
-        value.set_ellipsize(Pango.EllipsizeMode.END)
-        caption = Gtk.Label(label=title, xalign=0.0)
-        caption.add_css_class("overview-label")
-        text_box.append(value)
-        text_box.append(caption)
-        tile.append(text_box)
-        self._overview_values[key] = value
-        return tile
+    def _build_overview_strip(self) -> Gtk.Widget:
+        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        strip.add_css_class("overview-strip")
+        strip.set_margin_top(12)
+        strip.set_margin_bottom(2)
+        strip.set_margin_start(18)
+        strip.set_margin_end(18)
+        last_key = OVERVIEW_TILES[-1][0]
+        for key, title, icon_name, tone in OVERVIEW_TILES:
+            item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            item.add_css_class(f"strip-{tone}")
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_pixel_size(15)
+            icon.add_css_class("strip-icon")
+            icon.set_valign(Gtk.Align.CENTER)
+            item.append(icon)
+            value = Gtk.Label(label="—", xalign=0.0)
+            value.add_css_class("strip-value")
+            value.set_valign(Gtk.Align.CENTER)
+            item.append(value)
+            self._overview_values[key] = value
+            caption = Gtk.Label(label=title, xalign=0.0)
+            caption.add_css_class("strip-label")
+            caption.set_valign(Gtk.Align.CENTER)
+            item.append(caption)
+            strip.append(item)
+            if key != last_key:
+                sep = Gtk.Box()
+                sep.add_css_class("overview-sep")
+                sep.set_valign(Gtk.Align.CENTER)
+                strip.append(sep)
+        return strip
 
     def _update_overview(
         self, total_seconds: int, completed: int, favorites: int
@@ -643,9 +619,6 @@ class LibraryPage(Adw.NavigationPage):
         )
         self._overview_values["completed"].set_label(str(completed))
         self._overview_values["favorites"].set_label(str(favorites))
-        self._sidebar_summary.set_label(
-            format_duration(total_seconds) if total_seconds > 0 else "0 分钟"
-        )
 
     # ------------------------------------------------------------------
     def _build_empty_page(self) -> Gtk.Widget:

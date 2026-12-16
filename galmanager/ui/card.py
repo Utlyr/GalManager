@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from gi.repository import Gdk, Gtk
+from gi.repository import GLib, Gdk, Gtk
 
 from ..models import Game, format_clock
 from .widgets import CoverImage, ImageViewer, label
@@ -69,24 +69,22 @@ class GameCard(Gtk.Box):
         self._glyph.set_valign(Gtk.Align.CENTER)
         overlay.add_overlay(self._glyph)
 
-        # Bottom gradient scrim carrying title + meta + playtime.
-        self._scrim = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self._scrim.add_css_class("card-scrim")
-        self._scrim.set_halign(Gtk.Align.FILL)
-        self._scrim.set_valign(Gtk.Align.END)
-        self._scrim.set_hexpand(True)
+        # Hover layer: title + meta revealed on hover so the cover art stays clean.
+        self._hover_layer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        self._hover_layer.add_css_class("card-hover")
+        self._hover_layer.set_halign(Gtk.Align.FILL)
+        self._hover_layer.set_valign(Gtk.Align.END)
+        self._hover_layer.set_hexpand(True)
 
         self._title_label = label(
             game.display_title,
             "card-title-overlay",
             wrap=True,
             lines=2,
-            max_chars=12,
+            max_chars=14,
         )
-        self._title_label.set_max_width_chars(12)
-        self._title_label.set_size_request(-1, 34)
-        self._title_label.set_valign(Gtk.Align.END)
-        self._scrim.append(self._title_label)
+        self._title_label.set_max_width_chars(14)
+        self._hover_layer.append(self._title_label)
 
         meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self._meta_label = label(self._meta_text(), "card-meta-overlay", lines=1)
@@ -97,8 +95,16 @@ class GameCard(Gtk.Box):
         self._time_badge.add_css_class("card-time-overlay")
         self._time_badge.set_valign(Gtk.Align.CENTER)
         meta_row.append(self._time_badge)
-        self._scrim.append(meta_row)
-        overlay.add_overlay(self._scrim)
+        self._hover_layer.append(meta_row)
+        overlay.add_overlay(self._hover_layer)
+
+        # Circular play / stop button, revealed on hover.
+        self._play_overlay = Gtk.Button()
+        self._play_overlay.add_css_class("card-play")
+        self._play_overlay.set_halign(Gtk.Align.CENTER)
+        self._play_overlay.set_valign(Gtk.Align.CENTER)
+        self._play_overlay.connect("clicked", self._on_play_overlay_clicked)
+        overlay.add_overlay(self._play_overlay)
 
         self._fav_badge = Gtk.Label(label="♥")
         self._fav_badge.add_css_class("badge")
@@ -129,6 +135,15 @@ class GameCard(Gtk.Box):
         overlay.add_overlay(self._running_badge)
 
         self._root.append(overlay)
+
+        self._hovered = False
+        self._hover_timer = 0
+        self._hover_layer.set_visible(False)
+        self._play_overlay.set_visible(False)
+        motion = Gtk.EventControllerMotion.new()
+        motion.connect("enter", lambda *_args: self._set_hover(True))
+        motion.connect("leave", lambda *_args: self._set_hover(False))
+        self.add_controller(motion)
 
         self._apply_tint(self.app.cover_color(game.cover_path, seed))
         self._load_cover()
@@ -243,9 +258,56 @@ class GameCard(Gtk.Box):
                 self._running_badge.set_label(f"▶ 游玩中 {format_clock(elapsed)}")
             self._running_badge.set_visible(True)
             self._time_badge.set_visible(False)
+            self._play_overlay.set_icon_name("media-playback-stop-symbolic")
+            self._play_overlay.set_tooltip_text("停止游戏并记录本次时长")
         else:
             self._running_badge.set_visible(False)
             self._time_badge.set_visible(True)
+            self._play_overlay.set_icon_name("media-playback-start-symbolic")
+            self._play_overlay.set_tooltip_text("开始游戏")
+
+    # ------------------------------------------------------------------
+    # hover reveal
+    # ------------------------------------------------------------------
+    def _set_hover(self, hovered: bool) -> None:
+        if hovered == self._hovered:
+            return
+        self._hovered = hovered
+        if self._hover_timer:
+            GLib.source_remove(self._hover_timer)
+            self._hover_timer = 0
+        if hovered:
+            self._hover_layer.set_visible(True)
+            self._play_overlay.set_visible(True)
+            self.add_css_class("hovered")
+        else:
+            self.remove_css_class("hovered")
+            self._hover_timer = GLib.timeout_add(220, self._hide_hover_widgets)
+
+    def _hide_hover_widgets(self) -> bool:
+        self._hover_timer = 0
+        if not self._hovered:
+            self._hover_layer.set_visible(False)
+            self._play_overlay.set_visible(False)
+        return False
+
+    def _on_play_overlay_clicked(self, _button) -> None:
+        window = self.app.window
+        if window is None:
+            return
+        if self.app.launcher.is_running(self.game.id):
+            window.stop_game(self.game)
+        else:
+            window.play_game(self.game)
+
+    def _over_play_overlay(self, x: float, y: float) -> bool:
+        alloc = self._play_overlay.get_allocation()
+        if alloc.get_width() <= 0 or alloc.get_height() <= 0:
+            return False
+        return (
+            alloc.x <= x <= alloc.x + alloc.get_width()
+            and alloc.y <= y <= alloc.y + alloc.get_height()
+        )
 
     def refresh(self, game: Game) -> None:
         """Update badges after the game record changed."""
@@ -258,7 +320,10 @@ class GameCard(Gtk.Box):
         self.update_running()
 
     # ------------------------------------------------------------------
-    def _on_left_click(self, _gesture, _n_press, _x, _y) -> None:
+    def _on_left_click(self, _gesture, _n_press, x, y) -> None:
+        # The circular button handles its own clicks; ignore those presses here.
+        if self._play_overlay.get_visible() and self._over_play_overlay(x, y):
+            return
         self._activate()
 
     def _on_key_pressed(self, _controller, keyval, _keycode, _state) -> bool:

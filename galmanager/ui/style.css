@@ -1,5 +1,11 @@
 /* ------------------------------------------------------------------
- * GalManager — pastel anime custom styling (light & dark friendly)
+ * GalManager — refined pastel design system (light & dark friendly)
+ *
+ * Design language:
+ *  - flat surfaces + hairline borders; gradients only for focal CTAs
+ *  - one accent (rose) for interactive emphasis, pastels as tints
+ *  - radius scale 12 / 16 / 18 / 24, full-round for pills
+ *  - hover-reveal layers fade via CSS transitions
  * ------------------------------------------------------------------ */
 
 @define-color gm_pink #ff8fab;
@@ -7,15 +13,13 @@
 @define-color gm_lavender #b8a1ff;
 @define-color gm_mint #7bd8c0;
 @define-color gm_peach #ffb38a;
+@define-color gm_ink #150a20;
 
-/* ---- page background ------------------------------------------- */
+/* ---- page background: flat with a whisper of ambient pastel ------- */
 window.gm-window {
-  background-image: linear-gradient(
-    135deg,
-    alpha(#ffd6e7, 0.17),
-    alpha(#e5d9ff, 0.12) 46%,
-    alpha(#d5f6ec, 0.13)
-  );
+  background-image:
+    radial-gradient(at 12% -12%, alpha(#ffd6e7, 0.10), transparent 52%),
+    radial-gradient(at 96% 6%, alpha(#d9c6ff, 0.07), transparent 44%);
 }
 .library-root {
   background: transparent;
@@ -23,25 +27,20 @@ window.gm-window {
 /* Draggable divider between the sidebar and the library area. */
 paned.sidebar-paned > separator {
   min-width: 5px;
-  background-color: alpha(#ff8fab, 0.20);
+  background-color: transparent;
   background-image: none;
   border-radius: 999px;
   margin-top: 10px;
   margin-bottom: 10px;
 }
 paned.sidebar-paned > separator:hover {
-  background-color: alpha(#ff8fab, 0.55);
+  background-color: alpha(#ff8fab, 0.45);
 }
 
-/* ---- sidebar ---------------------------------------------------- */
+/* ---- sidebar: flat tint block ------------------------------------- */
 .sidebar {
-  background-image: linear-gradient(
-    180deg,
-    alpha(#ffc8dd, 0.26),
-    alpha(#d9c6ff, 0.15) 55%,
-    alpha(#bdeee2, 0.18)
-  );
-  border-right: 1px solid alpha(currentColor, 0.08);
+  background-color: alpha(currentColor, 0.035);
+  border-right: 1px solid alpha(currentColor, 0.07);
 }
 .brand-title {
   font-weight: 800;
@@ -68,84 +67,44 @@ paned.sidebar-paned > separator:hover {
   background-color: alpha(currentColor, 0.06);
 }
 .nav-item.active {
-  background-image: linear-gradient(
-    135deg,
-    alpha(#ff8fab, 0.28),
-    alpha(#b8a1ff, 0.20)
-  );
-  box-shadow: 0 4px 14px alpha(#ff8fab, 0.18);
+  background-color: alpha(#ff8fab, 0.16);
   font-weight: 700;
 }
 .nav-item.active image {
   color: @gm_rose;
 }
-.sidebar-summary {
-  background-image: linear-gradient(
-    135deg,
-    alpha(#ffd6e7, 0.32),
-    alpha(#d9c6ff, 0.20)
-  );
-  border-radius: 16px;
-  padding: 10px 12px;
-  border: 1px solid alpha(#ff8fab, 0.16);
-}
-.sidebar-total {
-  font-weight: 800;
-  font-size: 0.92em;
-  color: @gm_rose;
-}
 
-/* ---- overview tiles --------------------------------------------- */
-.overview-card {
-  border-radius: 18px;
-  padding: 10px 10px;
-  border: 1px solid alpha(currentColor, 0.07);
+/* ---- overview strip (compact single row) --------------------------- */
+.overview-strip {
   background-color: alpha(currentColor, 0.035);
+  border: 1px solid alpha(currentColor, 0.07);
+  border-radius: 14px;
+  padding: 8px 16px;
 }
-.overview-card.tone-pink {
-  background-image: linear-gradient(135deg, alpha(#ff8fab, 0.21), alpha(#ffc2d4, 0.08));
+.strip-icon {
+  opacity: 0.9;
 }
-.overview-card.tone-lilac {
-  background-image: linear-gradient(135deg, alpha(#b8a1ff, 0.20), alpha(#d9c6ff, 0.08));
-}
-.overview-card.tone-mint {
-  background-image: linear-gradient(135deg, alpha(#7bd8c0, 0.20), alpha(#c5f2e7, 0.08));
-}
-.overview-card.tone-peach {
-  background-image: linear-gradient(135deg, alpha(#ffb38a, 0.20), alpha(#ffd8bf, 0.08));
-}
-.overview-icon {
-  border-radius: 12px;
-  background-color: alpha(currentColor, 0.07);
-}
-.overview-card.tone-pink .overview-icon {
-  color: @gm_rose;
-  background-color: alpha(#ff8fab, 0.18);
-}
-.overview-card.tone-lilac .overview-icon {
-  color: #6c56d9;
-  background-color: alpha(#b8a1ff, 0.20);
-}
-.overview-card.tone-mint .overview-icon {
-  color: #1f9d82;
-  background-color: alpha(#7bd8c0, 0.22);
-}
-.overview-card.tone-peach .overview-icon {
-  color: #d97a45;
-  background-color: alpha(#ffb38a, 0.22);
-}
-.overview-value {
-  font-size: 1.1em;
+.strip-pink .strip-icon { color: @gm_rose; }
+.strip-lilac .strip-icon { color: #6c56d9; }
+.strip-mint .strip-icon { color: #1f9d82; }
+.strip-peach .strip-icon { color: #d97a45; }
+.strip-value {
   font-weight: 800;
+  font-size: 0.95em;
 }
-.overview-label {
-  font-size: 0.76em;
-  color: alpha(currentColor, 0.58);
+.strip-label {
+  font-size: 0.78em;
+  color: alpha(currentColor, 0.55);
+}
+.overview-sep {
+  min-width: 1px;
+  min-height: 16px;
+  background-color: alpha(currentColor, 0.10);
 }
 
-/* ---- filter dock (capsules) ------------------------------------- */
+/* ---- filter dock (capsule) ----------------------------------------- */
 .filter-dock {
-  background-color: alpha(currentColor, 0.045);
+  background-color: alpha(currentColor, 0.04);
   border: 1px solid alpha(currentColor, 0.07);
   border-radius: 999px;
   padding: 6px 10px 6px 14px;
@@ -160,7 +119,7 @@ paned.sidebar-paned > separator:hover {
 }
 .pill-search {
   border-radius: 999px;
-  background-color: alpha(currentColor, 0.055);
+  background-color: alpha(currentColor, 0.05);
   border: 1px solid alpha(currentColor, 0.06);
   box-shadow: none;
   min-height: 32px;
@@ -185,7 +144,7 @@ paned.sidebar-paned > separator:hover {
   background-color: alpha(#b8a1ff, 0.20);
 }
 
-/* ---- game cards ------------------------------------------------- */
+/* ---- game cards: clean cover, hover reveals meta -------------------- */
 .game-card {
   padding: 5px;
   border-radius: 23px;
@@ -198,23 +157,50 @@ paned.sidebar-paned > separator:hover {
 .card-surface {
   border-radius: 18px;
 }
-.card-scrim {
+.card-hover {
+  opacity: 0;
+  transition: opacity 170ms ease-out;
   border-radius: 0 0 18px 18px;
+  padding: 30px 10px 10px 10px;
   background-image: linear-gradient(
     180deg,
     alpha(black, 0) 0%,
-    alpha(black, 0.08) 36%,
-    alpha(black, 0.78) 100%
+    alpha(black, 0.52) 45%,
+    alpha(black, 0.82) 100%
   );
-  padding: 26px 10px 10px 10px;
 }
+.game-card.hovered .card-hover {
+  opacity: 1;
+}
+button.card-play {
+  opacity: 0;
+  transition: opacity 170ms ease-out;
+  min-width: 46px;
+  min-height: 46px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background-image: linear-gradient(135deg, #ff8fab, #b88cff);
+  box-shadow: 0 10px 26px alpha(black, 0.38);
+}
+button.card-play:hover {
+  background-image: linear-gradient(135deg, #ff9fba, #c4a0ff);
+}
+button.card-play image {
+  color: #ffffff;
+  -gtk-icon-size: 20px;
+}
+.game-card.hovered button.card-play {
+  opacity: 1;
+}
+
 .card-title-overlay {
   color: #ffffff;
   font-weight: 800;
   font-size: 0.94em;
 }
 .card-meta-overlay {
-  color: alpha(#ffffff, 0.78);
+  color: alpha(#ffffff, 0.82);
   font-size: 0.72em;
 }
 .card-time-overlay {
@@ -231,11 +217,12 @@ paned.sidebar-paned > separator:hover {
   box-shadow: 0 7px 20px alpha(black, 0.26);
 }
 .hero-cover {
-  border-radius: 20px;
-  box-shadow: 0 16px 38px alpha(black, 0.40);
+  border-radius: 16px;
+  box-shadow: 0 14px 34px alpha(black, 0.45);
+  border: 1px solid alpha(#ffffff, 0.22);
 }
 
-/* ---- badges & chips --------------------------------------------- */
+/* ---- badges & chips ------------------------------------------------- */
 .badge {
   background-color: alpha(black, 0.62);
   color: #ffffff;
@@ -292,7 +279,7 @@ paned.sidebar-paned > separator:hover {
   color: alpha(currentColor, 0.7);
 }
 
-/* ---- typography ------------------------------------------------- */
+/* ---- typography ----------------------------------------------------- */
 .card-title {
   font-weight: 700;
   font-size: 1.0em;
@@ -328,115 +315,124 @@ paned.sidebar-paned > separator:hover {
   font-size: 0.88em;
 }
 
-/* ---- detail page ------------------------------------------------ */
+/* ---- detail page hero: blurred cover bleed + glass info ------------- */
 .hero {
-  border-radius: 28px;
-  padding: 26px;
-  border: 1px solid alpha(#ff8fab, 0.22);
+  border-radius: 24px;
+  border: 1px solid alpha(currentColor, 0.10);
+  box-shadow: 0 16px 40px alpha(black, 0.22);
+}
+.hero-bg {
+  border-radius: 24px;
+}
+.hero-scrim {
+  border-radius: 24px;
   background-image: linear-gradient(
-    130deg,
-    alpha(#ff8fab, 0.24),
-    alpha(#ffd6e7, 0.15) 28%,
-    alpha(#b8a1ff, 0.16) 58%,
-    alpha(#7bd8c0, 0.14) 100%
+    180deg,
+    alpha(#150a20, 0.12) 0%,
+    alpha(#150a20, 0.40) 52%,
+    alpha(#150a20, 0.68) 100%
   );
-  box-shadow: 0 16px 40px alpha(#ff8fab, 0.14);
+}
+/* No cover art: saturated pastel gradient keeps the white text readable. */
+.hero-plain {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.92),
+    alpha(#b88cff, 0.88) 62%,
+    alpha(#7bd8c0, 0.82)
+  );
+}
+.hero-plain .hero-scrim {
+  background-image: none;
 }
 .hero-title {
-  font-size: 2.05em;
+  font-size: 2.0em;
   font-weight: 800;
   line-height: 1.12;
 }
+.hero-content .hero-title {
+  color: #ffffff;
+  text-shadow: 0 2px 14px alpha(black, 0.50);
+}
+.hero-content .dim { color: alpha(#ffffff, 0.86); }
+.hero-content .faint { color: alpha(#ffffff, 0.62); }
+.hero-content .timer { color: #ffffff; }
+.hero-content .warning-label { color: #ffd08a; }
+.hero-content .chip {
+  background-color: alpha(#150a20, 0.42);
+  color: #ffffff;
+  border: 1px solid alpha(#ffffff, 0.15);
+}
+.hero-content .chip-rating { color: #ffd76a; }
+.hero-content .chip-ok { color: #7ce3ae; }
+.hero-content .chip-warn { color: #ffd08a; }
+.hero-content .chip-collection { color: #e2d6ff; }
+.hero-content .chip-ghost { color: alpha(#ffffff, 0.78); }
+.hero-content .chip-accent { color: #ffc2d4; }
+.hero-content button.flat {
+  color: #ffffff;
+}
+.hero-content button.flat:hover {
+  background-color: alpha(#ffffff, 0.12);
+}
+
 .hero-stats {
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 14px;
-  border: 1px solid alpha(#ff8fab, 0.24);
-  background-color: alpha(currentColor, 0.035);
-  background-image: linear-gradient(
-    150deg,
-    alpha(#ff8fab, 0.12),
-    alpha(#b8a1ff, 0.10) 55%,
-    alpha(#7bd8c0, 0.08)
-  );
-  box-shadow: 0 6px 20px alpha(#b8a1ff, 0.12);
+  border: 1px solid alpha(#ffffff, 0.16);
+  background-color: alpha(#150a20, 0.40);
+  box-shadow: none;
+}
+.hero-eyebrow {
+  font-size: 0.72em;
+  font-weight: 800;
+  color: alpha(#ffffff, 0.85);
 }
 .hero-stat-tile {
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 9px 12px;
-  border: 1px solid alpha(currentColor, 0.055);
-  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(#ffffff, 0.10);
+  background-color: alpha(#ffffff, 0.08);
 }
 .hero-stat-primary {
-  border-color: alpha(#ff8fab, 0.22);
+  border-color: alpha(#ff8fab, 0.45);
   background-image: linear-gradient(
     135deg,
-    alpha(#ff8fab, 0.16),
-    alpha(#b8a1ff, 0.11)
+    alpha(#ff8fab, 0.32),
+    alpha(#b88cff, 0.24)
   );
 }
 .hero-stat-label {
   font-size: 0.76em;
-  color: alpha(currentColor, 0.56);
+  color: alpha(#ffffff, 0.66);
 }
 .hero-stat-value {
   font-weight: 800;
   font-size: 0.98em;
+  color: #ffffff;
 }
 .hero-stat-primary .hero-stat-value {
-  font-size: 1.34em;
-  color: @gm_rose;
+  font-size: 1.3em;
+  color: #ffffff;
 }
 .hero-stats button {
   border-radius: 999px;
   padding: 5px 12px;
-  background-color: alpha(#b8a1ff, 0.12);
-  border: 1px solid alpha(#b8a1ff, 0.18);
+  background-color: alpha(#ffffff, 0.10);
+  border: 1px solid alpha(#ffffff, 0.16);
+  color: #ffffff;
 }
 .hero-stats button:hover {
-  background-color: alpha(#b8a1ff, 0.20);
+  background-color: alpha(#ffffff, 0.18);
 }
+
+/* ---- detail panels: flat surface + hairline border ------------------ */
 .detail-panel {
-  border-radius: 22px;
-  padding: 18px 20px;
-  border: 1px solid alpha(currentColor, 0.07);
-  background-color: alpha(currentColor, 0.028);
-  box-shadow: 0 6px 20px alpha(currentColor, 0.03);
-}
-.detail-panel.tone-pink {
-  border-color: alpha(#ff8fab, 0.16);
-  background-image: linear-gradient(
-    145deg,
-    alpha(#ff8fab, 0.06),
-    alpha(#ffd6e7, 0.025) 55%,
-    transparent 100%
-  );
-}
-.detail-panel.tone-lilac {
-  border-color: alpha(#b8a1ff, 0.18);
-  background-image: linear-gradient(
-    145deg,
-    alpha(#b8a1ff, 0.065),
-    alpha(#e5d9ff, 0.025) 55%,
-    transparent 100%
-  );
-}
-.detail-panel.tone-mint {
-  border-color: alpha(#7bd8c0, 0.18);
-  background-image: linear-gradient(
-    145deg,
-    alpha(#7bd8c0, 0.065),
-    alpha(#d5f6ec, 0.025) 55%,
-    transparent 100%
-  );
-}
-.detail-panel.tone-peach {
-  border-color: alpha(#ffb38a, 0.18);
-  background-image: linear-gradient(
-    145deg,
-    alpha(#ffb38a, 0.065),
-    alpha(#ffe3d1, 0.025) 55%,
-    transparent 100%
-  );
+  border-radius: 18px;
+  padding: 16px 18px;
+  border: 1px solid alpha(currentColor, 0.08);
+  background-color: alpha(currentColor, 0.03);
+  box-shadow: none;
 }
 .panel-accent {
   border-radius: 999px;
@@ -486,9 +482,9 @@ paned.sidebar-paned > separator:hover {
 }
 .detail-session-row {
   padding: 9px 11px;
-  border-radius: 14px;
-  border: 1px solid alpha(#b8a1ff, 0.13);
-  background-color: alpha(#b8a1ff, 0.07);
+  border-radius: 12px;
+  border: 1px solid alpha(currentColor, 0.06);
+  background-color: alpha(currentColor, 0.04);
 }
 .detail-session-row:hover {
   border-color: alpha(#ffb38a, 0.32);
@@ -511,18 +507,13 @@ paned.sidebar-paned > separator:hover {
   border-radius: 999px;
   padding: 2px 9px;
   background-color: alpha(#7bd8c0, 0.20);
-  background-image: linear-gradient(
-    135deg,
-    alpha(#7bd8c0, 0.22),
-    alpha(#b8a1ff, 0.12)
-  );
   color: #1f9d82;
   font-weight: 700;
   font-size: 0.78em;
 }
 .detail-info-row {
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: 10px;
   background-color: alpha(currentColor, 0.03);
 }
 .detail-info-row:hover {
@@ -567,9 +558,6 @@ button.stop-button {
   background-image: linear-gradient(135deg, #ff6b7f, #e85d8a);
   box-shadow: 0 6px 16px alpha(#e85d8a, 0.32);
 }
-.hero .chip {
-  border: 1px solid alpha(currentColor, 0.06);
-}
 .screenshot {
   border-radius: 14px;
   box-shadow: 0 4px 14px alpha(black, 0.24);
@@ -580,20 +568,15 @@ button.stop-button {
   box-shadow: 0 8px 22px alpha(#ff8fab, 0.24);
 }
 .character-card {
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 12px;
-  border: 1px solid alpha(#b8a1ff, 0.16);
-  background-image: linear-gradient(
-    135deg,
-    alpha(#ffd6e7, 0.24),
-    alpha(#e5d9ff, 0.18) 55%,
-    alpha(#d5f6ec, 0.16)
-  );
-  box-shadow: 0 3px 12px alpha(#b8a1ff, 0.08);
+  border: 1px solid alpha(#b8a1ff, 0.18);
+  background-color: alpha(currentColor, 0.035);
+  box-shadow: none;
 }
 .character-card:hover {
   border-color: alpha(#ff8fab, 0.30);
-  box-shadow: 0 8px 22px alpha(#b8a1ff, 0.16);
+  background-color: alpha(#ff8fab, 0.05);
 }
 .character-name {
   font-weight: 800;
@@ -618,13 +601,13 @@ button.stop-button {
   box-shadow: none;
 }
 
-/* ---- dialogs & lists -------------------------------------------- */
+/* ---- dialogs & lists ------------------------------------------------ */
 .dialog-body {
   padding: 20px 24px 24px 24px;
 }
 .result-row {
   padding: 8px 10px;
-  border-radius: 14px;
+  border-radius: 12px;
 }
 .result-row:selected,
 .result-row:hover {
@@ -638,12 +621,12 @@ button.stop-button {
 }
 .session-row {
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: 12px;
   background-color: alpha(currentColor, 0.045);
   border: 1px solid alpha(currentColor, 0.05);
 }
 
-/* ---- stats page ------------------------------------------------- */
+/* ---- stats page ----------------------------------------------------- */
 .bar-track {
   background-color: alpha(currentColor, 0.08);
   border-radius: 999px;
@@ -655,14 +638,10 @@ button.stop-button {
   min-height: 6px;
 }
 .stat-tile {
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 18px 20px;
-  background-image: linear-gradient(
-    135deg,
-    alpha(#ff8fab, 0.15),
-    alpha(#b8a1ff, 0.09)
-  );
-  border: 1px solid alpha(#ff8fab, 0.12);
+  background-color: alpha(currentColor, 0.035);
+  border: 1px solid alpha(currentColor, 0.07);
 }
 .stat-value {
   font-size: 1.7em;
@@ -682,31 +661,21 @@ button.stop-button {
 }
 .drop-hint {
   border: 2px dashed alpha(#ff8fab, 0.7);
-  border-radius: 22px;
+  border-radius: 18px;
   background-color: alpha(#ff8fab, 0.10);
 }
 
-/* ---- stats page -------------------------------------------------- */
+/* stats page header keeps a richer dashboard treatment */
 .stats-hero {
-  border-radius: 24px;
+  border-radius: 22px;
   padding: 22px 26px;
   border: 1px solid alpha(#ff8fab, 0.18);
   background-image: linear-gradient(
     125deg,
-    alpha(#ff8fab, 0.22),
-    alpha(#b8a1ff, 0.16) 48%,
-    alpha(#7bd8c0, 0.14) 100%
+    alpha(#ff8fab, 0.20),
+    alpha(#b8a1ff, 0.14) 48%,
+    alpha(#7bd8c0, 0.12) 100%
   );
-}
-.hero-eyebrow {
-  font-size: 0.72em;
-  font-weight: 800;
-  color: @gm_rose;
-}
-.stats-hero-title {
-  font-size: 1.5em;
-  font-weight: 800;
-  line-height: 1.2;
 }
 .hero-quip {
   color: alpha(currentColor, 0.68);
@@ -726,7 +695,7 @@ button.stop-button {
   color: alpha(currentColor, 0.52);
 }
 .stats-panel {
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 16px 18px;
   border: 1px solid alpha(currentColor, 0.07);
   background-color: alpha(currentColor, 0.032);
@@ -736,11 +705,59 @@ button.stop-button {
   font-weight: 600;
 }
 
+/* stats overview tiles (kept tile-style on the dashboard) */
+.overview-card {
+  border-radius: 16px;
+  padding: 10px 10px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.035);
+}
+.overview-card.tone-pink {
+  background-image: linear-gradient(135deg, alpha(#ff8fab, 0.21), alpha(#ffc2d4, 0.08));
+}
+.overview-card.tone-lilac {
+  background-image: linear-gradient(135deg, alpha(#b8a1ff, 0.20), alpha(#d9c6ff, 0.08));
+}
+.overview-card.tone-mint {
+  background-image: linear-gradient(135deg, alpha(#7bd8c0, 0.20), alpha(#c5f2e7, 0.08));
+}
+.overview-card.tone-peach {
+  background-image: linear-gradient(135deg, alpha(#ffb38a, 0.20), alpha(#ffd8bf, 0.08));
+}
+.overview-icon {
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.07);
+}
+.overview-card.tone-pink .overview-icon {
+  color: @gm_rose;
+  background-color: alpha(#ff8fab, 0.18);
+}
+.overview-card.tone-lilac .overview-icon {
+  color: #6c56d9;
+  background-color: alpha(#b8a1ff, 0.20);
+}
+.overview-card.tone-mint .overview-icon {
+  color: #1f9d82;
+  background-color: alpha(#7bd8c0, 0.22);
+}
+.overview-card.tone-peach .overview-icon {
+  color: #d97a45;
+  background-color: alpha(#ffb38a, 0.22);
+}
+.overview-value {
+  font-size: 1.1em;
+  font-weight: 800;
+}
+.overview-label {
+  font-size: 0.76em;
+  color: alpha(currentColor, 0.58);
+}
+
 /* ranking + recent */
 .rank-row,
 .recent-row {
   padding: 6px 8px;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid transparent;
 }
 .rank-row:hover,
@@ -826,15 +843,10 @@ progressbar.dist-progress.tag-mix > trough > progress {
 
 /* AI roast card */
 .ai-card {
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 16px 18px;
   border: 1px solid alpha(#ff8fab, 0.30);
-  background-image: linear-gradient(
-    150deg,
-    alpha(#ff8fab, 0.17),
-    alpha(#b8a1ff, 0.13) 55%,
-    alpha(#7bd8c0, 0.10)
-  );
+  background-color: alpha(#ff8fab, 0.07);
 }
 .ai-icon {
   border-radius: 10px;
@@ -863,7 +875,7 @@ progressbar.dist-progress.tag-mix > trough > progress {
   font-weight: 700;
 }
 
-/* ---- collections & notes ---------------------------------------- */
+/* ---- collections & notes -------------------------------------------- */
 .sidebar-add {
   border-radius: 999px;
   min-width: 24px;
@@ -888,7 +900,7 @@ progressbar.dist-progress.tag-mix > trough > progress {
   font-size: 0.82em;
 }
 .note-editor {
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid alpha(currentColor, 0.10);
   background-color: alpha(currentColor, 0.035);
 }
@@ -924,7 +936,7 @@ progressbar.dist-progress.tag-mix > trough > progress {
 .md-code {
   font-family: "JetBrains Mono", "Fira Code", "Source Code Pro", monospace;
   font-size: 0.88em;
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 10px 12px;
   background-color: alpha(currentColor, 0.06);
   border: 1px solid alpha(currentColor, 0.07);

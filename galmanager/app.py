@@ -7,7 +7,10 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk
 
 from . import APP_ID
 from .config import Settings, db_path, screenshots_dir
@@ -60,6 +63,10 @@ class GalApp(Adw.Application):
         self._cover_waiters: dict[str, list] = {}
         self._image_inflight: set[str] = set()
         self._image_waiters: dict[str, list] = {}
+        self.blur_cache: dict[str, tuple[int, Gdk.Texture]] = {}
+        self._blur_inflight: set[str] = set()
+        self._blur_waiters: dict[str, list] = {}
+        self._blur_bad: dict[str, int] = {}
 
     # ------------------------------------------------------------------
     # lifecycle
@@ -245,6 +252,84 @@ class GalApp(Adw.Application):
             seen.add(path)
             self.cover_thumbnail(path)
 
+    def cover_blur_texture(self, path: str, callback=None) -> Gdk.Texture | None:
+        """Return a tiny blurred version of a cover for hero backdrops.
+
+        Downscale to a few pixels and upscale again with bilinear filtering —
+        a cheap "blur" that needs no extra dependencies. Results are cached
+        per file and decoded on the image worker pool.
+        """
+        if not path:
+            return None
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+        cached = self.blur_cache.get(path)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        if self._blur_bad.get(path) == stamp:
+            return None
+
+        if path in self._blur_inflight:
+            if callback is not None:
+                self._blur_waiters.setdefault(path, []).append(callback)
+            return None
+
+        self._blur_inflight.add(path)
+        if callback is not None:
+            self._blur_waiters.setdefault(path, []).append(callback)
+
+        def work():
+            pixbuf = scaled_pixbuf(path, 24, 32)
+            if pixbuf is None:
+                return None
+            width = max(1, pixbuf.get_width() * 12)
+            height = max(1, pixbuf.get_height() * 12)
+            return pixbuf.scale_simple(
+                width, height, GdkPixbuf.InterpType.BILINEAR
+            )
+
+        def done(result) -> None:
+            self._blur_inflight.discard(path)
+            texture = pixbuf_to_texture(result) if result is not None else None
+            if texture is not None:
+                try:
+                    current = os.stat(path).st_mtime_ns
+                except OSError:
+                    current = stamp
+                if current == stamp:
+                    self.blur_cache[path] = (stamp, texture)
+            else:
+                self._blur_bad[path] = stamp
+            self._dispatch_blur_waiters(path, texture)
+
+        def failed(_exc) -> None:
+            self._blur_inflight.discard(path)
+            self._blur_bad[path] = stamp
+            self._dispatch_blur_waiters(path, None)
+
+        future = self._thumb_pool.submit(work)
+
+        def on_done(fut) -> None:
+            try:
+                result = fut.result()
+            except BaseException as exc:  # noqa: BLE001 - forwarded to the UI
+                GLib.idle_add(lambda: (failed(exc), False)[1])
+            else:
+                GLib.idle_add(lambda: (done(result), False)[1])
+
+        future.add_done_callback(on_done)
+        return None
+
+    def _dispatch_blur_waiters(self, path: str, texture) -> None:
+        waiters = self._blur_waiters.pop(path, [])
+        for cb in waiters:
+            try:
+                cb(texture)
+            except Exception:
+                pass
+
     def cover_color(self, path: str, seed: str = "") -> tuple[int, int, int]:
         """Accent colour extracted from a cover, or a stable pastel fallback."""
         if path:
@@ -262,6 +347,8 @@ class GalApp(Adw.Application):
         self.thumb_cache.clear()
         self.thumb_colors.clear()
         self._thumb_bad.clear()
+        self.blur_cache.clear()
+        self._blur_bad.clear()
 
     def ensure_cover(self, meta: dict, callback) -> None:
         """Load the cached cover for a VNDB record, downloading it if needed."""
