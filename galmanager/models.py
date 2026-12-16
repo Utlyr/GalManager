@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -37,6 +37,7 @@ class Game:
     session_count: int = 0
     first_played: int = 0
     is_running: bool = False
+    collection_ids: list[int] = field(default_factory=list)
 
     @property
     def meta(self) -> dict:
@@ -105,6 +106,15 @@ class Session:
     duration: int = 0
     exit_code: int | None = None
     source: str = "local"
+    note: str = ""
+
+
+@dataclass
+class Collection:
+    id: int = 0
+    name: str = ""
+    created_at: int = 0
+    game_count: int = 0
 
 
 def _stem(path: str) -> str:

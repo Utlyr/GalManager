@@ -233,9 +233,14 @@ class GameCard(Gtk.Box):
 
     # ------------------------------------------------------------------
     def update_running(self) -> None:
-        elapsed = self.app.launcher.elapsed(self.game.id) if self.app.launcher.is_running(self.game.id) else -1
-        if elapsed >= 0:
-            self._running_badge.set_label(f"▶ 游玩中 {format_clock(elapsed)}")
+        running = self.app.launcher.is_running(self.game.id)
+        elapsed = self.app.launcher.elapsed(self.game.id) if running else -1
+        if running:
+            state = self.app.launcher.focus_state(self.game.id)
+            if state == "unfocused":
+                self._running_badge.set_label("⏸ 未聚焦")
+            else:
+                self._running_badge.set_label(f"▶ 游玩中 {format_clock(elapsed)}")
             self._running_badge.set_visible(True)
             self._time_badge.set_visible(False)
         else:
@@ -273,6 +278,13 @@ class GameCard(Gtk.Box):
             return
         ImageViewer(self._texture, title=self.game.display_title, subtitle="封面").present(self.app.window)
 
+    def _open_collections(self) -> None:
+        from .collections import GameCollectionsDialog
+
+        fresh = self.app.library.get_game(self.game.id)
+        if fresh is not None:
+            GameCollectionsDialog(self.app, fresh).present(self.app.window)
+
     # ------------------------------------------------------------------
     def _on_right_click(self, gesture, _n_press, x, y) -> None:
         popover = Gtk.Popover()
@@ -293,6 +305,8 @@ class GameCard(Gtk.Box):
             ("停止游戏" if running else "开始游戏", "media-playback-stop-symbolic" if running else "media-playback-start-symbolic",
              lambda: self.app.window.stop_game(self.game) if running else self.app.window.play_game(self.game)),
             ("编辑信息", "document-edit-symbolic", lambda: self.app.window.show_edit_dialog(self.game)),
+            ("编辑备注", "accessories-text-editor-symbolic", lambda: self.app.window.show_note_dialog(self.game)),
+            ("管理合集", "folder-symbolic", lambda: self._open_collections()),
             ("编辑游玩时长", "document-edit-symbolic", lambda: self.app.window.show_playtime_dialog(self.game)),
             ("取消已通关" if self.game.completed else "标记为已通关", "object-select-symbolic",
              lambda: self.app.window.toggle_completed(self.game)),

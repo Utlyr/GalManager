@@ -7,9 +7,9 @@ import threading
 import time
 from pathlib import Path
 
-from .models import Game, Session
+from .models import Collection, Game, Session
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS games (
@@ -38,18 +38,36 @@ CREATE TABLE IF NOT EXISTS games (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    started_at INTEGER NOT NULL,
-    ended_at   INTEGER,
-    duration   INTEGER NOT NULL DEFAULT 0,
-    exit_code  INTEGER,
-    heartbeat  INTEGER NOT NULL DEFAULT 0,
-    source     TEXT    NOT NULL DEFAULT 'local'
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id          INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    started_at       INTEGER NOT NULL,
+    ended_at         INTEGER,
+    duration         INTEGER NOT NULL DEFAULT 0,
+    exit_code        INTEGER,
+    heartbeat        INTEGER NOT NULL DEFAULT 0,
+    source           TEXT    NOT NULL DEFAULT 'local',
+    note             TEXT    NOT NULL DEFAULT '',
+    credited_seconds INTEGER NOT NULL DEFAULT -1
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_game ON sessions(game_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
+
+CREATE TABLE IF NOT EXISTS collections (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS game_collections (
+    game_id       INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    added_at      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_id, collection_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_collections_collection
+    ON game_collections(collection_id);
 
 CREATE TABLE IF NOT EXISTS meta_cache (
     key   TEXT PRIMARY KEY,
@@ -108,6 +126,14 @@ class Library:
             self._db.execute(
                 "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"
             )
+        if "note" not in session_columns:
+            self._db.execute(
+                "ALTER TABLE sessions ADD COLUMN note TEXT NOT NULL DEFAULT ''"
+            )
+        if "credited_seconds" not in session_columns:
+            self._db.execute(
+                "ALTER TABLE sessions ADD COLUMN credited_seconds INTEGER NOT NULL DEFAULT -1"
+            )
 
     # ------------------------------------------------------------------
     # games
@@ -131,6 +157,12 @@ class Library:
                     """
                 )
             }
+            collections: dict[int, list[int]] = {}
+            for row in self._db.execute(
+                "SELECT game_id, collection_id FROM game_collections "
+                "ORDER BY collection_id"
+            ):
+                collections.setdefault(row["game_id"], []).append(row["collection_id"])
         for game in games:
             row = stats.get(game.id)
             if row:
@@ -138,6 +170,7 @@ class Library:
                 game.first_played = int(row["first"] or 0)
             tracked = int(row["total"] or 0) if row else 0
             game.played_seconds = max(0, tracked + int(game.playtime_offset or 0))
+            game.collection_ids = collections.get(game.id, [])
         return games
 
     def get_game(self, game_id: int) -> Game | None:
@@ -145,9 +178,19 @@ class Library:
             row = self._db.execute(
                 f"SELECT {GAME_COLUMNS} FROM games WHERE id = ?", (game_id,)
             ).fetchone()
-        if row is None:
-            return None
-        return Game(**{k: row[k] for k in row.keys()})
+            if row is None:
+                return None
+            collection_ids = [
+                int(item["collection_id"])
+                for item in self._db.execute(
+                    "SELECT collection_id FROM game_collections "
+                    "WHERE game_id = ? ORDER BY collection_id",
+                    (game_id,),
+                )
+            ]
+        game = Game(**{k: row[k] for k in row.keys()})
+        game.collection_ids = collection_ids
+        return game
 
     def find_by_exe(self, exe_path: str) -> Game | None:
         with self._lock:
@@ -219,12 +262,14 @@ class Library:
     # ------------------------------------------------------------------
     # sessions
     # ------------------------------------------------------------------
-    def start_session(self, game_id: int) -> int:
+    def start_session(self, game_id: int, focus_tracked: bool = False) -> int:
         now = int(time.time())
+        credited = 0 if focus_tracked else -1
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO sessions (game_id, started_at, heartbeat) VALUES (?, ?, ?)",
-                (game_id, now, now),
+                "INSERT INTO sessions (game_id, started_at, heartbeat, credited_seconds) "
+                "VALUES (?, ?, ?, ?)",
+                (game_id, now, now, credited),
             )
             self._db.execute(
                 "UPDATE games SET last_played = ? WHERE id = ?", (now, game_id)
@@ -232,33 +277,80 @@ class Library:
             self._db.commit()
             return int(cur.lastrowid)
 
-    def heartbeat(self, session_id: int) -> None:
+    def heartbeat(self, session_id: int, credited_seconds: int | None = None) -> None:
+        now = int(time.time())
+        with self._lock:
+            if credited_seconds is None:
+                self._db.execute(
+                    "UPDATE sessions SET heartbeat = ? WHERE id = ? AND ended_at IS NULL",
+                    (now, session_id),
+                )
+            else:
+                self._db.execute(
+                    "UPDATE sessions SET heartbeat = ?, credited_seconds = ? "
+                    "WHERE id = ? AND ended_at IS NULL",
+                    (now, max(0, int(credited_seconds)), session_id),
+                )
+            self._db.commit()
+
+    def update_session_progress(
+        self, session_id: int, credited_seconds: int, heartbeat: int | None = None
+    ) -> None:
+        """Persist focus-tracked progress so crashes keep only focused time."""
+        hb = int(heartbeat if heartbeat is not None else time.time())
         with self._lock:
             self._db.execute(
-                "UPDATE sessions SET heartbeat = ? WHERE id = ? AND ended_at IS NULL",
-                (int(time.time()), session_id),
+                "UPDATE sessions SET heartbeat = ?, credited_seconds = ? "
+                "WHERE id = ? AND ended_at IS NULL",
+                (hb, max(0, int(credited_seconds)), session_id),
             )
             self._db.commit()
 
-    def end_session(self, session_id: int, exit_code: int | None = None) -> int:
+    def mark_session_process_mode(self, session_id: int) -> None:
+        """Switch an open session back to raw process timing (fallback)."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET credited_seconds = -1 "
+                "WHERE id = ? AND ended_at IS NULL",
+                (session_id,),
+            )
+            self._db.commit()
+
+    def end_session(
+        self,
+        session_id: int,
+        exit_code: int | None = None,
+        duration: int | None = None,
+    ) -> int:
         now = int(time.time())
         with self._lock:
             row = self._db.execute(
-                "SELECT started_at FROM sessions WHERE id = ?", (session_id,)
+                "SELECT started_at, credited_seconds FROM sessions WHERE id = ?",
+                (session_id,),
             ).fetchone()
-            duration = max(0, now - int(row["started_at"])) if row else 0
+            stored_credited = int(row["credited_seconds"]) if row else -1
+            if duration is not None:
+                final = max(0, int(duration))
+            elif row is None:
+                final = 0
+            elif stored_credited >= 0:
+                final = stored_credited
+            else:
+                final = max(0, now - int(row["started_at"]))
+            credited_value = final if stored_credited >= 0 else -1
             self._db.execute(
-                "UPDATE sessions SET ended_at = ?, duration = ?, exit_code = ? WHERE id = ?",
-                (now, duration, exit_code, session_id),
+                "UPDATE sessions SET ended_at = ?, duration = ?, exit_code = ?, "
+                "credited_seconds = ? WHERE id = ?",
+                (now, final, exit_code, credited_value, session_id),
             )
             self._db.commit()
-        return duration
+        return final
 
     def open_sessions(self) -> list[Session]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, game_id, started_at, ended_at, duration, exit_code, source "
-                "FROM sessions WHERE ended_at IS NULL"
+                "SELECT id, game_id, started_at, ended_at, duration, exit_code, "
+                "source, note FROM sessions WHERE ended_at IS NULL"
             ).fetchall()
         return [
             Session(
@@ -269,6 +361,7 @@ class Library:
                 duration=row["duration"],
                 exit_code=row["exit_code"],
                 source=row["source"] or "local",
+                note=row["note"] or "",
             )
             for row in rows
         ]
@@ -278,13 +371,24 @@ class Library:
         closed = 0
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, started_at, heartbeat FROM sessions WHERE ended_at IS NULL"
+                "SELECT id, started_at, heartbeat, credited_seconds FROM sessions "
+                "WHERE ended_at IS NULL"
             ).fetchall()
             for row in rows:
-                end = max(int(row["started_at"]), int(row["heartbeat"] or row["started_at"]))
+                started = int(row["started_at"])
+                end = max(started, int(row["heartbeat"] or started))
+                credited = (
+                    int(row["credited_seconds"])
+                    if row["credited_seconds"] is not None
+                    else -1
+                )
+                if credited >= 0:
+                    duration = credited
+                else:
+                    duration = end - started
                 self._db.execute(
                     "UPDATE sessions SET ended_at = ?, duration = ? WHERE id = ?",
-                    (end, end - int(row["started_at"]), row["id"]),
+                    (end, max(0, duration), row["id"]),
                 )
                 closed += 1
             self._db.commit()
@@ -317,8 +421,8 @@ class Library:
     def sessions_for(self, game_id: int, limit: int = 20) -> list[Session]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, game_id, started_at, ended_at, duration, exit_code, source "
-                "FROM sessions WHERE game_id = ? AND ended_at IS NOT NULL "
+                "SELECT id, game_id, started_at, ended_at, duration, exit_code, "
+                "source, note FROM sessions WHERE game_id = ? AND ended_at IS NOT NULL "
                 "ORDER BY started_at DESC LIMIT ?",
                 (game_id, limit),
             ).fetchall()
@@ -331,16 +435,46 @@ class Library:
                 duration=row["duration"],
                 exit_code=row["exit_code"],
                 source=row["source"] or "local",
+                note=row["note"] or "",
             )
             for row in rows
         ]
+
+    def get_session(self, session_id: int) -> Session | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id, game_id, started_at, ended_at, duration, exit_code, "
+                "source, note FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Session(
+            id=row["id"],
+            game_id=row["game_id"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            duration=row["duration"],
+            exit_code=row["exit_code"],
+            source=row["source"] or "local",
+            note=row["note"] or "",
+        )
+
+    def update_session_note(self, session_id: int, note: str) -> bool:
+        text = str(note or "").strip()
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE sessions SET note = ? WHERE id = ?", (text, session_id)
+            )
+            self._db.commit()
+            return cur.rowcount > 0
 
     def recent_sessions(self, limit: int = 30) -> list[tuple[Session, str]]:
         with self._lock:
             rows = self._db.execute(
                 "SELECT s.id, s.game_id, s.started_at, s.ended_at, s.duration, "
-                "s.exit_code, s.source, g.title, g.meta_json FROM sessions s "
-                "JOIN games g ON g.id = s.game_id "
+                "s.exit_code, s.source, s.note, g.title, g.meta_json "
+                "FROM sessions s JOIN games g ON g.id = s.game_id "
                 "WHERE s.ended_at IS NOT NULL ORDER BY s.started_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -359,6 +493,7 @@ class Library:
                         duration=row["duration"],
                         exit_code=row["exit_code"],
                         source=row["source"] or "local",
+                        note=row["note"] or "",
                     ),
                     title,
                 )
@@ -436,6 +571,14 @@ class Library:
                 (game_id, source),
             ).fetchone()
             previous_seconds = int(previous["total"] or 0)
+            existing_notes = {
+                int(item["started_at"]): item["note"] or ""
+                for item in self._db.execute(
+                    "SELECT started_at, note FROM sessions "
+                    "WHERE game_id = ? AND source = ? AND note != ''",
+                    (game_id, source),
+                )
+            }
             self._db.execute(
                 "DELETE FROM sessions WHERE game_id = ? AND source = ?",
                 (game_id, source),
@@ -451,9 +594,17 @@ class Library:
                 ended = started + seconds
                 self._db.execute(
                     "INSERT INTO sessions "
-                    "(game_id, started_at, ended_at, duration, exit_code, heartbeat, source) "
-                    "VALUES (?, ?, ?, ?, NULL, ?, ?)",
-                    (game_id, started, ended, seconds, started, source),
+                    "(game_id, started_at, ended_at, duration, exit_code, heartbeat, "
+                    "source, note) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
+                    (
+                        game_id,
+                        started,
+                        ended,
+                        seconds,
+                        started,
+                        source,
+                        existing_notes.get(started, ""),
+                    ),
                 )
                 inserted += 1
                 imported_seconds += seconds
@@ -558,6 +709,123 @@ class Library:
             "sessions": int(sess["cnt"]),
             "seconds": max(0, int(sess["total"] or 0) + int(row["offset"] or 0)),
         }
+
+    # ------------------------------------------------------------------
+    # collections
+    # ------------------------------------------------------------------
+    def list_collections(self) -> list[Collection]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT c.id, c.name, c.created_at, "
+                "COUNT(gc.game_id) AS game_count FROM collections c "
+                "LEFT JOIN game_collections gc ON gc.collection_id = c.id "
+                "GROUP BY c.id ORDER BY c.created_at ASC, c.id ASC"
+            ).fetchall()
+        return [
+            Collection(
+                id=int(row["id"]),
+                name=row["name"],
+                created_at=int(row["created_at"] or 0),
+                game_count=int(row["game_count"] or 0),
+            )
+            for row in rows
+        ]
+
+    def create_collection(self, name: str) -> int:
+        clean = str(name or "").strip()
+        if not clean:
+            raise ValueError("合集名称不能为空")
+        if len(clean) > 60:
+            raise ValueError("合集名称太长了（最多 60 个字符）")
+        now = int(time.time())
+        with self._lock:
+            exists = self._db.execute(
+                "SELECT id FROM collections WHERE name = ? COLLATE NOCASE", (clean,)
+            ).fetchone()
+            if exists:
+                raise ValueError("已存在同名合集")
+            cur = self._db.execute(
+                "INSERT INTO collections (name, created_at) VALUES (?, ?)",
+                (clean, now),
+            )
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def rename_collection(self, collection_id: int, name: str) -> bool:
+        clean = str(name or "").strip()
+        if not clean:
+            raise ValueError("合集名称不能为空")
+        if len(clean) > 60:
+            raise ValueError("合集名称太长了（最多 60 个字符）")
+        with self._lock:
+            exists = self._db.execute(
+                "SELECT id FROM collections WHERE name = ? COLLATE NOCASE AND id != ?",
+                (clean, collection_id),
+            ).fetchone()
+            if exists:
+                raise ValueError("已存在同名合集")
+            cur = self._db.execute(
+                "UPDATE collections SET name = ? WHERE id = ?", (clean, collection_id)
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def delete_collection(self, collection_id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "DELETE FROM collections WHERE id = ?", (collection_id,)
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def collections_for_game(self, game_id: int) -> list[Collection]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT c.id, c.name, c.created_at FROM collections c "
+                "JOIN game_collections gc ON gc.collection_id = c.id "
+                "WHERE gc.game_id = ? ORDER BY c.created_at ASC, c.id ASC",
+                (game_id,),
+            ).fetchall()
+        return [
+            Collection(
+                id=int(row["id"]),
+                name=row["name"],
+                created_at=int(row["created_at"] or 0),
+            )
+            for row in rows
+        ]
+
+    def add_game_to_collection(self, game_id: int, collection_id: int) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR IGNORE INTO game_collections "
+                "(game_id, collection_id, added_at) VALUES (?, ?, ?)",
+                (game_id, collection_id, int(time.time())),
+            )
+            self._db.commit()
+
+    def remove_game_from_collection(self, game_id: int, collection_id: int) -> None:
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM game_collections WHERE game_id = ? AND collection_id = ?",
+                (game_id, collection_id),
+            )
+            self._db.commit()
+
+    def set_game_collections(self, game_id: int, collection_ids: list[int]) -> None:
+        wanted = sorted({int(cid) for cid in collection_ids})
+        now = int(time.time())
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM game_collections WHERE game_id = ?", (game_id,)
+            )
+            for collection_id in wanted:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO game_collections "
+                    "(game_id, collection_id, added_at) VALUES (?, ?, ?)",
+                    (game_id, collection_id, now),
+                )
+            self._db.commit()
 
     # ------------------------------------------------------------------
     # generic metadata cache

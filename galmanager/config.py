@@ -20,6 +20,10 @@ DEFAULTS = {
     "view_mode": "grid",
     "only_favorites": False,
     "completion_filter": "all",
+    # Playtime tracking: "process" counts while the process lives, "focus"
+    # counts only while the game window has focus (falls back to process
+    # timing when no focus backend is available).
+    "tracking_mode": "process",
     # Metadata
     "show_screenshots": True,
     "allow_suggestive": False,

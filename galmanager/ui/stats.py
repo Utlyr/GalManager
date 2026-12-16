@@ -659,6 +659,12 @@ class StatsPage(Adw.NavigationPage):
                 end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
                 when = f"{start} → {end}"
             left.append(label(when, "tiny", "dim"))
+            if session.note:
+                note_line = label(
+                    f"备注：{session.note}", "tiny", "faint", lines=1, max_chars=48
+                )
+                note_line.set_tooltip_text(session.note)
+                left.append(note_line)
             row.append(left)
             duration = label(format_duration(session.duration), "dim")
             duration.set_valign(Gtk.Align.CENTER)

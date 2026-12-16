@@ -16,7 +16,7 @@ from ..service import preferred_title
 from ..ymgal import merge_ymgal_into_meta
 from .add_dialog import AddGameDialog
 from .detail import GameDetailPage
-from .edit_dialog import EditGameDialog, PlaytimeDialog
+from .edit_dialog import EditGameDialog, NoteEditorDialog, PlaytimeDialog
 from .library import LibraryPage
 from .prefs import PreferencesDialog
 from .rematch_dialog import RematchDialog
@@ -192,6 +192,14 @@ class MainWindow(Adw.ApplicationWindow):
         if fresh is None:
             return
         PlaytimeDialog(self.app, fresh).present(self)
+
+    def show_note_dialog(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            return
+        NoteEditorDialog(self.app, fresh).present(self)
 
     def set_playtime(self, game_id: int, total_seconds: int) -> None:
         fresh = self.app.library.get_game(game_id)
@@ -417,6 +425,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast(str(exc), 6)
             return
         self.toast(f"正在启动「{fresh.display_title}」")
+        if launcher.focus_state(fresh.id) == "fallback":
+            self.toast(
+                "当前桌面环境无法检测窗口焦点，本次已回退为原始进程计时",
+                6,
+            )
         not_locale = [w for w in warnings if "语言环境" in w]
         if not_locale:
             self.toast(
@@ -491,6 +504,17 @@ class MainWindow(Adw.ApplicationWindow):
             self._detail_page.refresh()
         game = self.app.library.get_game(game_id)
         if message and game is not None:
+            self.toast(message)
+
+    def on_collections_changed(
+        self, game_id: int | None = None, message: str | None = None
+    ) -> None:
+        self._library.refresh()
+        if self._detail_page is not None and (
+            game_id is None or self._detail_page_id == game_id
+        ):
+            self._detail_page.refresh()
+        if message:
             self.toast(message)
 
     def on_settings_changed(self) -> None:

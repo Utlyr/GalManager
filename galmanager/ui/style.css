@@ -862,3 +862,93 @@ progressbar.dist-progress.tag-mix > trough > progress {
   color: #ffffff;
   font-weight: 700;
 }
+
+/* ---- collections & notes ---------------------------------------- */
+.sidebar-add {
+  border-radius: 999px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px;
+  color: alpha(currentColor, 0.62);
+}
+.sidebar-add:hover {
+  background-color: alpha(#ff8fab, 0.16);
+  color: @gm_rose;
+}
+.chip-collection {
+  background-color: alpha(#b8a1ff, 0.16);
+  color: #6c56d9;
+}
+.session-note {
+  border-radius: 9px;
+  padding: 3px 8px;
+  background-color: alpha(#ffb38a, 0.13);
+  border: 1px solid alpha(#ffb38a, 0.14);
+  color: alpha(currentColor, 0.82);
+  font-size: 0.82em;
+}
+.note-editor {
+  border-radius: 14px;
+  border: 1px solid alpha(currentColor, 0.10);
+  background-color: alpha(currentColor, 0.035);
+}
+.note-editor:focus-within {
+  border-color: alpha(#ff8fab, 0.60);
+  box-shadow: 0 0 0 2px alpha(#ff8fab, 0.14);
+}
+.note-editor textview,
+.note-editor textview > text {
+  background: transparent;
+}
+
+.md-view {
+  margin-top: 2px;
+}
+.md-paragraph {
+  font-size: 0.96em;
+  line-height: 1.45;
+}
+.md-heading {
+  font-weight: 800;
+  line-height: 1.25;
+}
+.md-h1 {
+  font-size: 1.30em;
+}
+.md-h2 {
+  font-size: 1.15em;
+}
+.md-h3 {
+  font-size: 1.03em;
+}
+.md-code {
+  font-family: "JetBrains Mono", "Fira Code", "Source Code Pro", monospace;
+  font-size: 0.88em;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background-color: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.07);
+}
+.md-quote {
+  border-left: 3px solid alpha(#ff8fab, 0.65);
+  border-radius: 0 10px 10px 0;
+  padding: 6px 12px;
+  background-color: alpha(#ff8fab, 0.07);
+}
+.md-quote-text {
+  font-size: 0.94em;
+  color: alpha(currentColor, 0.78);
+}
+.md-list-row {
+  padding: 0 2px;
+}
+.md-list-marker {
+  color: @gm_rose;
+  font-weight: 800;
+  min-width: 16px;
+}
+.md-hr {
+  margin-top: 4px;
+  margin-bottom: 4px;
+  opacity: 0.35;
+}

@@ -15,6 +15,9 @@ from ..ymgal import (
     fetch_ymgal_for_game,
     fetch_ymgal_for_gid,
 )
+from .collections import GameCollectionsDialog
+from .edit_dialog import NoteEditorDialog, SessionNoteDialog
+from .markdown_view import MarkdownView
 from .widgets import (
     AdaptiveImage,
     CoverImage,
@@ -57,6 +60,7 @@ class GameDetailPage(Adw.NavigationPage):
         self._stats: dict = {}
         self._sessions: list[Session] = []
         self._description_expanded = False
+        self._sessions_expanded = False
         self._timer_label: Gtk.Label | None = None
         self._play_button: Gtk.Button | None = None
         self._stop_button: Gtk.Button | None = None
@@ -91,6 +95,8 @@ class GameDetailPage(Adw.NavigationPage):
                 "更多操作",
                 [
                     ("编辑信息", "document-edit-symbolic", lambda: self.app.window.show_edit_dialog(self._game)),
+                    ("编辑备注", "accessories-text-editor-symbolic", lambda: self._open_note_dialog()),
+                    ("管理合集", "folder-symbolic", lambda: self._open_collections_dialog()),
                     ("编辑游玩时长", "document-edit-symbolic", lambda: self.app.window.show_playtime_dialog(self._game)),
                     ("切换通关状态", "object-select-symbolic", lambda: self.app.window.toggle_completed(self._game)),
                     ("搜索月幕角色", "edit-find-symbolic", lambda: self._open_ymgal_dialog()),
@@ -177,7 +183,9 @@ class GameDetailPage(Adw.NavigationPage):
             return
         self._game = game
         self._stats = self.app.library.game_stats(self.game_id)
-        self._sessions = self.app.library.sessions_for(self.game_id, limit=12)
+        self._sessions = self.app.library.sessions_for(
+            self.game_id, limit=1000 if self._sessions_expanded else 12
+        )
         self.set_title(game.display_title)
         self._fav_button.handler_block_by_func(self._on_favorite_toggled)
         self._fav_button.set_active(bool(game.favorite))
@@ -223,11 +231,13 @@ class GameDetailPage(Adw.NavigationPage):
         if description:
             main_col.append(self._build_description(description))
 
+        main_col.append(self._build_notes(game))
         main_col.append(self._build_characters(game))
 
         tags = self._build_tags(game)
         if tags is not None:
             side_col.append(tags)
+        side_col.append(self._build_collections(game))
         side_col.append(self._build_sessions())
         side_col.append(self._build_runtime_info(game))
 
@@ -391,6 +401,13 @@ class GameDetailPage(Adw.NavigationPage):
             if game.completed_at:
                 done_text += f" {format_timestamp(game.completed_at, '%Y-%m-%d')}"
             chips_box.append(chip(done_text, "chip-ok", tooltip="已标记为通关的作品"))
+            has_chip = True
+        collections = self.app.library.collections_for_game(game.id)
+        for collection in collections[:3]:
+            chips_box.append(chip(f"合集 · {collection.name}", "chip-collection"))
+            has_chip = True
+        if len(collections) > 3:
+            chips_box.append(chip(f"+{len(collections) - 3} 个合集", "chip-ghost"))
             has_chip = True
         if game.engine:
             chips_box.append(chip(f"引擎 {game.engine}"))
@@ -656,6 +673,58 @@ class GameDetailPage(Adw.NavigationPage):
     def _on_toggle_description(self, _button) -> None:
         self._description_expanded = not self._description_expanded
         self._rebuild_preserving_scroll()
+
+    def _build_notes(self, game: Game) -> Gtk.Widget:
+        panel = self._panel("peach")
+        edit = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+        edit.set_tooltip_text("编辑备注")
+        edit.add_css_class("flat")
+        edit.set_valign(Gtk.Align.CENTER)
+        edit.connect("clicked", lambda _b: self._open_note_dialog())
+        panel.append(
+            self._panel_header(
+                "备注",
+                "Markdown",
+                [edit],
+                icon="accessories-text-editor-symbolic",
+                tone="peach",
+            )
+        )
+        notes = (game.notes or "").strip()
+        if notes:
+            panel.append(MarkdownView(notes))
+        else:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            empty = label(
+                "还没有备注。可以记录感想、避雷点、补丁版本等，支持 Markdown。",
+                "small",
+                "faint",
+                wrap=True,
+            )
+            empty.set_hexpand(True)
+            row.append(empty)
+            add = Gtk.Button(label="写备注")
+            add.set_valign(Gtk.Align.CENTER)
+            add.connect("clicked", lambda _b: self._open_note_dialog())
+            row.append(add)
+            panel.append(row)
+        return panel
+
+    def _open_note_dialog(self) -> None:
+        if self._game is None:
+            return
+        fresh = self.app.library.get_game(self.game_id)
+        if fresh is None:
+            return
+        NoteEditorDialog(self.app, fresh).present(self.app.window)
+
+    def _open_collections_dialog(self) -> None:
+        if self._game is None:
+            return
+        fresh = self.app.library.get_game(self.game_id)
+        if fresh is None:
+            return
+        GameCollectionsDialog(self.app, fresh).present(self.app.window)
 
     def _show_image(self, texture, title: str = "", subtitle: str = "") -> None:
         if texture is None:
@@ -1041,9 +1110,52 @@ class GameDetailPage(Adw.NavigationPage):
         return card
 
     # ------------------------------------------------------------------
+    def _build_collections(self, game: Game) -> Gtk.Widget:
+        panel = self._panel("pink")
+        manage = Gtk.Button(label="管理")
+        manage.add_css_class("flat")
+        manage.set_valign(Gtk.Align.CENTER)
+        manage.connect("clicked", lambda _b: self._open_collections_dialog())
+        panel.append(
+            self._panel_header(
+                "合集",
+                icon="folder-symbolic",
+                tone="pink",
+                actions=[manage],
+            )
+        )
+        collections = self.app.library.collections_for_game(game.id)
+        if not collections:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hint = label(
+                "还没有加入任何合集。创建一个合集来整理游戏，例如「2026 通关」「剧情神作」「待补 CG」。",
+                "small",
+                "faint",
+                wrap=True,
+            )
+            hint.set_hexpand(True)
+            row.append(hint)
+            add = Gtk.Button(label="加入合集")
+            add.set_valign(Gtk.Align.CENTER)
+            add.connect("clicked", lambda _b: self._open_collections_dialog())
+            row.append(add)
+            panel.append(row)
+            return panel
+        wrap = Adw.WrapBox()
+        wrap.set_child_spacing(6)
+        wrap.set_line_spacing(6)
+        for index, collection in enumerate(collections):
+            wrap.append(
+                chip(collection.name, f"tag-chip tag-chip-{index % 4}", "chip-collection")
+            )
+        panel.append(wrap)
+        return panel
+
+    # ------------------------------------------------------------------
     def _build_sessions(self) -> Gtk.Widget:
         panel = self._panel("peach")
-        subtitle = f"{len(self._sessions)} 条" if self._sessions else ""
+        total_sessions = int(self._stats.get("sessions") or len(self._sessions))
+        subtitle = f"{total_sessions} 条" if self._sessions else ""
         panel.append(
             self._panel_header(
                 "游玩记录",
@@ -1065,7 +1177,7 @@ class GameDetailPage(Adw.NavigationPage):
 
         list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for session in self._sessions:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             row.add_css_class("detail-session-row")
             dot = Gtk.Box()
             dot.add_css_class("session-dot")
@@ -1075,7 +1187,7 @@ class GameDetailPage(Adw.NavigationPage):
             dot.set_size_request(9, 9)
             row.append(dot)
 
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             text.set_hexpand(True)
             if session.source == "potatovn":
                 title_text = (
@@ -1089,14 +1201,51 @@ class GameDetailPage(Adw.NavigationPage):
                 sub_text = f"{start} → {end}"
             text.append(label(title_text, "session-title", wrap=True))
             text.append(label(sub_text, "tiny", "faint"))
+            if session.note:
+                note_label = label(
+                    f"备注：{session.note}", "session-note", wrap=True, selectable=True
+                )
+                text.append(note_label)
             row.append(text)
 
             duration = label(format_duration(session.duration), "session-duration")
             duration.set_valign(Gtk.Align.CENTER)
             row.append(duration)
+            edit_note = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+            edit_note.set_tooltip_text(
+                "编辑本次游玩备注" if session.note else "为本次游玩添加备注"
+            )
+            edit_note.add_css_class("flat")
+            edit_note.set_valign(Gtk.Align.CENTER)
+            edit_note.connect(
+                "clicked",
+                lambda _b, item=session: self._open_session_note_dialog(item),
+            )
+            row.append(edit_note)
             list_box.append(row)
         panel.append(list_box)
+        total = int(self._stats.get("sessions") or len(self._sessions))
+        if total > 12:
+            toggle = Gtk.Button(
+                label="收起记录" if self._sessions_expanded else f"显示全部 {total} 条记录"
+            )
+            toggle.add_css_class("flat")
+            toggle.set_halign(Gtk.Align.START)
+            toggle.connect("clicked", self._on_toggle_sessions)
+            panel.append(toggle)
         return panel
+
+    def _open_session_note_dialog(self, session: Session) -> None:
+        if self._game is None:
+            return
+        fresh = self.app.library.get_game(self.game_id)
+        if fresh is None:
+            return
+        SessionNoteDialog(self.app, fresh, session).present(self.app.window)
+
+    def _on_toggle_sessions(self, _button) -> None:
+        self._sessions_expanded = not self._sessions_expanded
+        self._rebuild_preserving_scroll()
 
     def _detail_info_row(
         self,
@@ -1163,9 +1312,6 @@ class GameDetailPage(Adw.NavigationPage):
         if game.engine:
             rows.append(("引擎", game.engine))
         rows.append(("添加时间", format_timestamp(game.added_at, "%Y-%m-%d %H:%M")))
-        if game.notes:
-            rows.append(("备注", game.notes))
-
         for name, value in rows:
             panel.append(self._detail_info_row(name, value))
 
@@ -1222,7 +1368,22 @@ class GameDetailPage(Adw.NavigationPage):
         if self._timer_label is not None:
             self._timer_label.set_visible(running)
             if running:
-                self._timer_label.set_label(f"● 游玩中 {format_clock(self.app.launcher.elapsed(self.game_id))}")
+                state = self.app.launcher.focus_state(self.game_id)
+                if state == "unfocused":
+                    self._timer_label.set_label("○ 窗口未聚焦 · 暂停计时")
+                    self._timer_label.set_tooltip_text(
+                        "当前计时方式为「仅游戏窗口获得焦点时计时」，切回游戏窗口后继续累计"
+                    )
+                else:
+                    self._timer_label.set_label(
+                        f"● 游玩中 {format_clock(self.app.launcher.elapsed(self.game_id))}"
+                    )
+                    if state == "fallback":
+                        self._timer_label.set_tooltip_text(
+                            "当前桌面环境无法检测窗口焦点，已回退为原始进程计时"
+                        )
+                    else:
+                        self._timer_label.set_tooltip_text("")
         if self._stop_button is not None:
             self._stop_button.set_visible(running)
         if self._play_button is not None:

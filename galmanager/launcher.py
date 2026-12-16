@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .db import Library
+from .focus import ActiveWindow, FocusError, FocusMonitor, window_matches
 from .models import Game
 
 
@@ -34,9 +35,22 @@ class RunningGame:
     exit_code: int | None = None
     stopping: bool = False
     last_heartbeat: float = field(default_factory=time.time)
+    game_title: str = ""
+    tracking_mode: str = "process"
+    focus_tracked: bool = False
+    focus_fallback: bool = False
+    last_focused: bool = False
+    credited_seconds: float = 0.0
+    last_account: float = field(default_factory=time.time)
+    focus_errors: int = 0
 
     @property
     def elapsed(self) -> float:
+        if self.focus_tracked:
+            pending = 0.0
+            if self.last_focused:
+                pending = max(0.0, min(time.time() - self.last_account, 4.0))
+            return max(0.0, self.credited_seconds + pending)
         return max(0.0, time.time() - self.started_at)
 
 
@@ -149,15 +163,58 @@ def _wine_pids(basename: str) -> list[int]:
     return hits
 
 
+def _pid_tree(root_pid: int) -> set[int]:
+    """Return `root_pid` and all of its current descendants."""
+    if root_pid <= 0:
+        return set()
+    children: dict[int, list[int]] = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return {root_pid}
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                data = fh.read()
+            fields = data.rsplit(b")", 1)[1].split()
+            ppid = int(fields[1])
+        except (OSError, IndexError, ValueError):
+            continue
+        children.setdefault(ppid, []).append(pid)
+    result: set[int] = set()
+    stack = [root_pid]
+    while stack:
+        current = stack.pop()
+        if current in result:
+            continue
+        result.add(current)
+        stack.extend(children.get(current, ()))
+    return result
+
+
+def _pid_is_wine(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return False
+    return "wine" in os.path.basename(exe).lower()
+
+
 class Launcher:
     """Owns the game processes and the playtime accounting."""
 
     POLL_INTERVAL = 2.0
     HEARTBEAT_INTERVAL = 15.0
 
-    def __init__(self, library: Library, settings) -> None:
+    def __init__(self, library: Library, settings, focus_monitor: FocusMonitor | None = None) -> None:
         self.library = library
         self.settings = settings
+        self.focus_monitor = focus_monitor or FocusMonitor()
         self._running: dict[int, RunningGame] = {}
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -246,7 +303,12 @@ class Launcher:
         with self._lock:
             running = list(self._running.values())
         for run in running:
-            self.library.heartbeat(run.session_id)
+            if run.focus_tracked:
+                self.library.heartbeat(
+                    run.session_id, credited_seconds=int(run.credited_seconds)
+                )
+            else:
+                self.library.heartbeat(run.session_id)
 
     # ------------------------------------------------------------------
     # launch / stop
@@ -263,6 +325,22 @@ class Launcher:
         with self._lock:
             run = self._running.get(game_id)
         return run.elapsed if run else 0.0
+
+    def focus_state(self, game_id: int) -> str:
+        """UI hint about the active timing mode for a running game.
+
+        Returns "" (not running), "process", "fallback", "focused" or
+        "unfocused".
+        """
+        with self._lock:
+            run = self._running.get(game_id)
+        if run is None:
+            return ""
+        if run.focus_fallback:
+            return "fallback"
+        if not run.focus_tracked:
+            return "process"
+        return "focused" if run.last_focused else "unfocused"
 
     def launch(self, game: Game) -> RunningGame:
         with self._lock:
@@ -287,7 +365,10 @@ class Launcher:
         if not os.path.isdir(work_dir):
             work_dir = os.path.dirname(exe)
 
-        session_id = self.library.start_session(game.id)
+        requested_mode = str(self.settings.get("tracking_mode") or "process")
+        wants_focus = requested_mode == "focus"
+        focus_tracked = wants_focus and self.focus_monitor.available()
+        session_id = self.library.start_session(game.id, focus_tracked=focus_tracked)
         try:
             popen = subprocess.Popen(
                 command,
@@ -303,15 +384,22 @@ class Launcher:
             raise LaunchError(f"启动失败：{exc}") from exc
 
         marker = os.path.basename(exe)
+        started_at = time.time()
         run = RunningGame(
             game_id=game.id,
             session_id=session_id,
             pid=popen.pid,
             pgid=popen.pid,
-            started_at=time.time(),
+            started_at=started_at,
             marker=marker,
             launch_mode=game.launch_mode or "exec",
             popen=popen,
+            game_title=game.display_title,
+            tracking_mode="focus" if wants_focus else "process",
+            focus_tracked=focus_tracked,
+            focus_fallback=wants_focus and not focus_tracked,
+            last_focused=not focus_tracked,
+            last_account=started_at,
         )
         with self._lock:
             self._running[game.id] = run
@@ -372,12 +460,44 @@ class Launcher:
                     pass
             self._stop_event.wait(self.POLL_INTERVAL)
 
+    def _is_game_focused(self, run: RunningGame, extra_pids: set[int]) -> bool:
+        window = self.focus_monitor.active_window()
+        if window is None:
+            return False
+        game_pids = _pid_tree(run.pid) | set(extra_pids) | {run.pid}
+        if window_matches(
+            window,
+            pids=game_pids,
+            marker=run.marker,
+            window_hint_title=run.game_title,
+        ):
+            return True
+        # A detached Wine child process may own the window with a PID outside
+        # our known tree.  Allow name matching only for Wine processes.
+        if window.pid and window.pid not in game_pids and _pid_is_wine(window.pid):
+            pseudo = ActiveWindow(
+                pid=0,
+                title=window.title,
+                wm_class=window.wm_class,
+                address=window.address,
+                backend=window.backend,
+            )
+            return window_matches(
+                pseudo,
+                pids=set(),
+                marker=run.marker,
+                window_hint_title=run.game_title,
+            )
+        return False
+
+    def _switch_to_process_fallback(self, run: RunningGame) -> None:
+        run.focus_tracked = False
+        run.focus_fallback = True
+        run.last_focused = False
+        self.library.mark_session_process_mode(run.session_id)
+
     def _tick(self, run: RunningGame) -> None:
         now = time.time()
-        if now - run.last_heartbeat >= self.HEARTBEAT_INTERVAL:
-            run.last_heartbeat = now
-            self.library.heartbeat(run.session_id)
-
         direct_alive = False
         if run.popen is not None:
             code = run.popen.poll()
@@ -387,15 +507,58 @@ class Launcher:
                 run.exit_code = code
         # "wine start /unix" detaches: the real game process is a Windows
         # program under Wine whose command line still names our exe.
-        detached_alive = bool(_wine_pids(run.marker))
-        if direct_alive or detached_alive:
+        detached_pids = _wine_pids(run.marker)
+        detached_alive = bool(detached_pids)
+        alive = direct_alive or detached_alive
+
+        if run.focus_tracked:
+            dt = max(0.0, min(now - run.last_account, self.POLL_INTERVAL * 4))
+            if alive:
+                try:
+                    focused = self._is_game_focused(run, set(detached_pids))
+                    run.focus_errors = 0
+                except FocusError:
+                    run.focus_errors += 1
+                    focused = False
+                    if run.focus_errors >= 3:
+                        self._switch_to_process_fallback(run)
+                if run.focus_tracked:
+                    if focused:
+                        run.credited_seconds += dt
+                    run.last_focused = focused
+                    run.last_account = now
+                    if (
+                        focused
+                        or run.credited_seconds > 0
+                        or now - run.last_heartbeat >= self.HEARTBEAT_INTERVAL
+                    ):
+                        run.last_heartbeat = now
+                        self.library.update_session_progress(
+                            run.session_id,
+                            int(run.credited_seconds),
+                            int(now),
+                        )
+            else:
+                run.last_focused = False
+                run.last_account = now
+        else:
+            if now - run.last_heartbeat >= self.HEARTBEAT_INTERVAL:
+                run.last_heartbeat = now
+                self.library.heartbeat(run.session_id)
+
+        if alive:
             return
 
         # Finished.
         with self._lock:
             self._running.pop(run.game_id, None)
         exit_code = None if run.launch_mode == "start" else run.exit_code
-        duration = self.library.end_session(run.session_id, exit_code)
+        if run.focus_tracked:
+            duration = self.library.end_session(
+                run.session_id, exit_code, duration=int(round(run.credited_seconds))
+            )
+        else:
+            duration = self.library.end_session(run.session_id, exit_code)
         for callback in self.on_finished:
             _safe_call(callback, run.game_id, duration, exit_code)
 

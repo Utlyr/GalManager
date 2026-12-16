@@ -109,6 +109,32 @@ class PreferencesDialog(Adw.PreferencesDialog):
         wine_group.add(loc_hint)
         page.add(wine_group)
 
+        # ---- Playtime tracking -------------------------------------------
+        track_group = Adw.PreferencesGroup(title="游玩计时")
+        self._tracking_keys = ["process", "focus"]
+        current_tracking = str(app.settings.get("tracking_mode") or "process")
+        tracking_index = 1 if current_tracking == "focus" else 0
+        self._tracking_row = Adw.ComboRow()
+        self._tracking_row.set_title("计时方式")
+        self._tracking_row.set_model(
+            Gtk.StringList.new(
+                ["原始进程计时（默认）", "仅游戏窗口获得焦点时计时"]
+            )
+        )
+        self._tracking_row.set_selected(tracking_index)
+        monitor = getattr(app.launcher, "focus_monitor", None)
+        if monitor is not None and monitor.available():
+            focus_hint = f"当前检测到桌面环境：{monitor.label()}"
+        else:
+            focus_hint = "当前桌面环境无法检测窗口焦点；选择焦点计时时会自动回退为原始进程计时"
+        self._tracking_row.set_subtitle(
+            "原始进程计时：游戏进程存在就计入。焦点计时：只有游戏窗口在 "
+            "X11/Wayland 获得焦点时才计入，适合后台挂机、弹窗或切窗口时暂停计时。"
+            + focus_hint
+        )
+        track_group.add(self._tracking_row)
+        page.add(track_group)
+
         # ---- Metadata ----------------------------------------------------
         meta_group = Adw.PreferencesGroup(title="VNDB 资料")
         self._shots_row = Adw.SwitchRow()
@@ -384,6 +410,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 "default_prefix": self._prefix_row.get_text().strip(),
                 "wine_debug": self._debug_row.get_text().strip(),
                 "default_locale": self._locale_row.get_text().strip(),
+                "tracking_mode": self._tracking_keys[
+                    self._tracking_row.get_selected()
+                ]
+                if 0 <= self._tracking_row.get_selected() < len(self._tracking_keys)
+                else "process",
                 "show_screenshots": bool(self._shots_row.get_active()),
                 "allow_suggestive": bool(self._suggestive_row.get_active()),
                 "vndb_token": self._token_row.get_text().strip(),

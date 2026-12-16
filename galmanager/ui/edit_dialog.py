@@ -100,6 +100,159 @@ class PlaytimeDialog(Adw.Dialog):
         self.app.window.set_playtime(self.game.id, total)
 
 
+def make_note_editor(initial: str, height: int = 180) -> tuple[Gtk.ScrolledWindow, Gtk.TextView]:
+    view = Gtk.TextView()
+    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    view.set_left_margin(10)
+    view.set_right_margin(10)
+    view.set_top_margin(8)
+    view.set_bottom_margin(8)
+    view.set_accepts_tab(False)
+    view.get_buffer().set_text(initial or "")
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    scroller.set_min_content_height(height)
+    scroller.set_size_request(-1, height)
+    scroller.add_css_class("note-editor")
+    scroller.set_child(view)
+    return scroller, view
+
+
+def note_editor_text(view: Gtk.TextView) -> str:
+    buffer = view.get_buffer()
+    return buffer.get_text(
+        buffer.get_start_iter(), buffer.get_end_iter(), False
+    ).strip()
+
+
+class NoteEditorDialog(Adw.Dialog):
+    """Dedicated multi-line Markdown note editor."""
+
+    def __init__(self, app, game: Game) -> None:
+        super().__init__()
+        self.app = app
+        self.game = game
+        self.set_title("编辑备注")
+        self.set_content_width(660)
+        self.set_content_height(560)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(
+            Adw.WindowTitle(title="编辑备注", subtitle=game.display_title)
+        )
+        toolbar.add_top_bar(header)
+
+        action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        action_bar.set_margin_top(10)
+        action_bar.set_margin_bottom(10)
+        action_bar.set_margin_start(16)
+        action_bar.set_margin_end(16)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        action_bar.append(spacer)
+        cancel = Gtk.Button(label="取消")
+        cancel.connect("clicked", lambda _b: self.close())
+        action_bar.append(cancel)
+        save = Gtk.Button(label="保存")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save)
+        action_bar.append(save)
+        toolbar.add_bottom_bar(action_bar)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.append(
+            label(
+                "支持 Markdown：标题（#）、加粗（**文本**）、斜体（*文本*）、列表（- 项）、"
+                "引用（>）、代码块（```）、链接（[文本](https://…)）与任务清单（- [ ]）。",
+                "small",
+                "dim",
+                wrap=True,
+            )
+        )
+        scroller, self._view = make_note_editor(game.notes, height=400)
+        scroller.set_vexpand(True)
+        box.append(scroller)
+        toolbar.set_content(box)
+        self.set_child(toolbar)
+
+    def _on_save(self, _button) -> None:
+        notes = note_editor_text(self._view)
+        self.app.library.update_game(self.game.id, notes=notes)
+        self.close()
+        self.app.window.on_game_changed(self.game.id, message="已保存备注")
+
+
+class SessionNoteDialog(Adw.Dialog):
+    """Add or edit a note attached to one play session."""
+
+    def __init__(self, app, game: Game, session) -> None:
+        super().__init__()
+        self.app = app
+        self.game = game
+        self.session = session
+        self.set_title("游玩记录备注")
+        self.set_content_width(500)
+        self.set_content_height(360)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        started = time.strftime("%Y-%m-%d %H:%M", time.localtime(session.started_at))
+        header.set_title_widget(
+            Adw.WindowTitle(
+                title="游玩记录备注",
+                subtitle=f"{game.display_title} · {started}",
+            )
+        )
+        toolbar.add_top_bar(header)
+
+        action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        action_bar.set_margin_top(10)
+        action_bar.set_margin_bottom(10)
+        action_bar.set_margin_start(16)
+        action_bar.set_margin_end(16)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        action_bar.append(spacer)
+        cancel = Gtk.Button(label="取消")
+        cancel.connect("clicked", lambda _b: self.close())
+        action_bar.append(cancel)
+        save = Gtk.Button(label="保存")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save)
+        action_bar.append(save)
+        toolbar.add_bottom_bar(action_bar)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.append(
+            label(
+                "记录这一次游玩的内容，例如：打到共通线、走完了某条支线、卡在某个谜题。",
+                "small",
+                "dim",
+                wrap=True,
+            )
+        )
+        scroller, self._view = make_note_editor(getattr(session, "note", ""), height=150)
+        scroller.set_vexpand(True)
+        box.append(scroller)
+        toolbar.set_content(box)
+        self.set_child(toolbar)
+
+    def _on_save(self, _button) -> None:
+        note = note_editor_text(self._view)
+        self.app.library.update_session_note(self.session.id, note)
+        self.close()
+        self.app.window.on_game_changed(self.game.id, message="已保存本次游玩备注")
+
+
 def parse_env_text(text: str) -> dict[str, str]:
     env: dict[str, str] = {}
     for chunk in text.replace("\n", ",").replace(";", ",").split(","):
@@ -189,17 +342,24 @@ class EditGameDialog(Adw.Dialog):
         self._title_row.set_text(game.title)
         basic.add(self._title_row)
 
-        self._notes_row = Adw.EntryRow()
-        self._notes_row.set_title("备注")
-        self._notes_row.set_text(game.notes)
-        basic.add(self._notes_row)
-
         self._completed_row = Adw.SwitchRow()
         self._completed_row.set_title("已通关")
         self._completed_row.set_subtitle("标记为已玩完的作品，可在游戏库中筛选查看")
         self._completed_row.set_active(bool(game.completed))
         basic.add(self._completed_row)
         page.add(basic)
+
+        notes_group = Adw.PreferencesGroup(title="备注（支持 Markdown）")
+        notes_group.set_description(
+            "可以写长文本感想、避雷点、补丁版本等；支持标题、列表、加粗、斜体、引用、代码块、链接与任务清单。"
+        )
+        notes_scroller, self._notes_view = make_note_editor(game.notes, height=190)
+        notes_scroller.set_margin_start(12)
+        notes_scroller.set_margin_end(12)
+        notes_scroller.set_margin_top(6)
+        notes_scroller.set_margin_bottom(6)
+        notes_group.add(notes_scroller)
+        page.add(notes_group)
 
         original_stats = app.library.game_stats(game.id)
         self._original_playtime = int(original_stats["seconds"])
@@ -296,7 +456,7 @@ class EditGameDialog(Adw.Dialog):
         changes: dict = {
             "title": self._title_row.get_text().strip() or self.game.display_title,
             "completed": 1 if completed else 0,
-            "notes": self._notes_row.get_text().strip(),
+            "notes": note_editor_text(self._notes_view),
             "args": self._args_row.get_text().strip(),
             "launch_mode": "start" if self._mode_row.get_selected() == 1 else "exec",
             "work_dir": self._workdir_row.get_text().strip(),

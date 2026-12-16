@@ -124,6 +124,10 @@ class LibraryPage(Adw.NavigationPage):
         self._category = "all"
         self._nav_buttons: dict[str, Gtk.Button] = {}
         self._overview_values: dict[str, Gtk.Label] = {}
+        self._collections: list = []
+        self._collections_by_id: dict[int, object] = {}
+        self._collection_buttons: dict[int, Gtk.Button] = {}
+        self._collection_box: Gtk.Box | None = None
         self._sidebar_paned: Gtk.Paned | None = None
         self._sidebar_save_source = 0
 
@@ -337,6 +341,33 @@ class LibraryPage(Adw.NavigationPage):
             nav_box.append(button)
         sidebar.append(nav_box)
 
+        collections_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        collections_header.set_margin_top(14)
+        collections_header.set_margin_bottom(2)
+        collections_header.set_margin_start(18)
+        collections_header.set_margin_end(8)
+        collections_label = Gtk.Label(label="合集", xalign=0.0)
+        collections_label.add_css_class("sidebar-section")
+        collections_label.set_hexpand(True)
+        collections_header.append(collections_label)
+        add_collection = Gtk.Button.new_from_icon_name("list-add-symbolic")
+        add_collection.add_css_class("flat")
+        add_collection.add_css_class("sidebar-add")
+        add_collection.set_tooltip_text("新建合集")
+        add_collection.connect("clicked", lambda _b: self._prompt_create_collection())
+        collections_header.append(add_collection)
+        sidebar.append(collections_header)
+
+        self._collection_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self._collection_box.set_margin_start(10)
+        self._collection_box.set_margin_end(10)
+        collections_scroller = Gtk.ScrolledWindow()
+        collections_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        collections_scroller.set_propagate_natural_height(True)
+        collections_scroller.set_max_content_height(220)
+        collections_scroller.set_child(self._collection_box)
+        sidebar.append(collections_scroller)
+
         section_more = Gtk.Label(label="其他", xalign=0.0)
         section_more.add_css_class("sidebar-section")
         section_more.set_margin_top(14)
@@ -388,7 +419,161 @@ class LibraryPage(Adw.NavigationPage):
         button.set_child(content)
         return button
 
+    def _make_collection_button(self, collection) -> Gtk.Button:
+        button = Gtk.Button()
+        button.add_css_class("nav-item")
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        icon = Gtk.Image.new_from_icon_name("folder-symbolic")
+        icon.set_pixel_size(16)
+        content.append(icon)
+        caption = Gtk.Label(label=collection.name, xalign=0.0)
+        caption.set_hexpand(True)
+        caption.set_ellipsize(Pango.EllipsizeMode.END)
+        caption.set_max_width_chars(14)
+        content.append(caption)
+        count = Gtk.Label(label=str(collection.game_count))
+        count.add_css_class("tiny")
+        count.add_css_class("faint")
+        count.set_valign(Gtk.Align.CENTER)
+        content.append(count)
+        button.set_child(content)
+        button.set_tooltip_text("右键可重命名或删除合集")
+        button.connect(
+            "clicked",
+            lambda _b, cid=collection.id: self._on_nav_clicked(f"collection:{cid}"),
+        )
+        click = Gtk.GestureClick()
+        click.set_button(Gdk.BUTTON_SECONDARY)
+        click.connect(
+            "pressed",
+            lambda _g, _n, x, y, b=button, c=collection: self._show_collection_menu(
+                b, c, x, y
+            ),
+        )
+        button.add_controller(click)
+        return button
+
+    def _rebuild_collections(self) -> None:
+        box = self._collection_box
+        if box is None:
+            return
+        clear_container(box)
+        self._collection_buttons.clear()
+        for collection in self._collections:
+            button = self._make_collection_button(collection)
+            self._collection_buttons[collection.id] = button
+            box.append(button)
+        if not self._collections:
+            hint = Gtk.Label(label="还没有合集，点右上角 + 创建", xalign=0.0)
+            hint.add_css_class("tiny")
+            hint.add_css_class("faint")
+            hint.set_margin_start(8)
+            hint.set_margin_top(4)
+            hint.set_margin_bottom(4)
+            box.append(hint)
+        self._update_nav_buttons()
+
+    def _prompt_create_collection(self) -> None:
+        from .collections import CollectionNameDialog
+
+        def submit(name: str) -> None:
+            collection_id = self.app.library.create_collection(name)
+            self._category = f"collection:{collection_id}"
+            self.app.settings.set("only_favorites", False)
+            self.app.settings.set("completion_filter", "all")
+            self.refresh()
+
+        CollectionNameDialog(
+            self.app, "新建合集", "新建合集", "", submit
+        ).present(self.app.window)
+
+    def _rename_collection(self, collection) -> None:
+        from .collections import CollectionNameDialog
+
+        def submit(name: str) -> None:
+            if self.app.library.rename_collection(collection.id, name):
+                self.refresh()
+
+        CollectionNameDialog(
+            self.app, "重命名合集", "重命名合集", collection.name, submit
+        ).present(self.app.window)
+
+    def _delete_collection(self, collection) -> None:
+        dialog = Adw.AlertDialog()
+        dialog.set_heading(f"删除合集「{collection.name}」？")
+        dialog.set_body("只会删除这个合集，不会删除其中的游戏、游玩记录或备注。")
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("delete", "删除合集")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response) -> None:
+            if response != "delete":
+                return
+            self.app.library.delete_collection(collection.id)
+            if self._category == f"collection:{collection.id}":
+                self._category = "all"
+            self.refresh()
+            if self.app.window is not None:
+                self.app.window.toast(f"已删除合集「{collection.name}」")
+
+        dialog.connect("response", on_response)
+        dialog.present(self.app.window)
+
+    def _show_collection_menu(self, button: Gtk.Button, collection, x: float, y: float) -> None:
+        popover = Gtk.Popover()
+        popover.set_parent(button)
+        popover.set_has_arrow(False)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        popover.set_pointing_to(rect)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+        entries = [
+            (
+                "重命名合集",
+                "document-edit-symbolic",
+                lambda: self._rename_collection(collection),
+            ),
+            (
+                "删除合集",
+                "user-trash-symbolic",
+                lambda: self._delete_collection(collection),
+            ),
+        ]
+        for text, icon_name, callback in entries:
+            item = Gtk.Button()
+            item.add_css_class("flat")
+            content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            content.append(Gtk.Image.new_from_icon_name(icon_name))
+            content.append(Gtk.Label(label=text, xalign=0.0, hexpand=True))
+            item.set_child(content)
+            if text == "删除合集":
+                item.add_css_class("destructive-action")
+            item.connect(
+                "clicked",
+                lambda _b, cb=callback, p=popover: (p.popdown(), cb()),
+            )
+            box.append(item)
+        popover.set_child(box)
+        popover.popup()
+
+    def _collection_id(self, category: str) -> int | None:
+        if not category.startswith("collection:"):
+            return None
+        try:
+            return int(category.split(":", 1)[1])
+        except (TypeError, ValueError):
+            return None
+
     def _on_nav_clicked(self, category: str) -> None:
+        cid = self._collection_id(category)
+        if cid is not None and cid not in self._collections_by_id:
+            return
         if category == self._category:
             return
         self._category = category
@@ -404,6 +589,11 @@ class LibraryPage(Adw.NavigationPage):
     def _update_nav_buttons(self) -> None:
         for key, button in self._nav_buttons.items():
             if key == self._category:
+                button.add_css_class("active")
+            else:
+                button.remove_css_class("active")
+        for cid, button in self._collection_buttons.items():
+            if self._category == f"collection:{cid}":
                 button.add_css_class("active")
             else:
                 button.remove_css_class("active")
@@ -513,6 +703,12 @@ class LibraryPage(Adw.NavigationPage):
     # ------------------------------------------------------------------
     def refresh(self) -> None:
         self._games = self.app.library.list_games()
+        self._collections = self.app.library.list_collections()
+        self._collections_by_id = {c.id: c for c in self._collections}
+        cid = self._collection_id(self._category)
+        if cid is not None and cid not in self._collections_by_id:
+            self._category = "all"
+        self._rebuild_collections()
         total_seconds = sum(game.played_seconds for game in self._games)
         completed_count = sum(1 for game in self._games if game.completed)
         favorites_count = sum(1 for game in self._games if game.favorite)
@@ -536,6 +732,10 @@ class LibraryPage(Adw.NavigationPage):
             games = [game for game in games if game.completed]
         elif self._category == "unfinished":
             games = [game for game in games if not game.completed]
+        else:
+            cid = self._collection_id(self._category)
+            if cid is not None:
+                games = [game for game in games if cid in game.collection_ids]
         if self._search_text:
             needle = self._search_text
             matched = []
@@ -564,6 +764,7 @@ class LibraryPage(Adw.NavigationPage):
             game.alt_title,
             meta.get("title") or "",
             game.exe_path,
+            game.notes or "",
         ]
         for alias in meta.get("aliases") or []:
             if isinstance(alias, str):
@@ -594,6 +795,9 @@ class LibraryPage(Adw.NavigationPage):
         for key, title, _icon in NAV_CATEGORIES:
             if key == self._category:
                 return title
+        cid = self._collection_id(self._category)
+        if cid is not None and cid in self._collections_by_id:
+            return self._collections_by_id[cid].name
         return "游戏库"
 
     def _rebuild_cards(self) -> None:
@@ -615,11 +819,21 @@ class LibraryPage(Adw.NavigationPage):
         if not self._games:
             self._stack.set_visible_child_name("empty")
         elif not visible:
-            if self._category == "completed" and not self._search_text:
+            cid = self._collection_id(self._category)
+            if cid is not None and not self._search_text:
+                self._nomatch_page.set_title("这个合集还是空的")
+                text = (
+                    "在游戏详情页或右键菜单里可以把游戏加入这个合集。\n"
+                    "也可以点击侧边栏「合集」右侧的 + 新建其他合集。"
+                )
+            elif self._category == "completed" and not self._search_text:
+                self._nomatch_page.set_title("没有匹配的游戏")
                 text = "还没有标记为「已通关」的游戏。\n在游戏右键菜单或详情页里可以标记。"
             elif self._category == "favorites" and not self._search_text:
+                self._nomatch_page.set_title("没有匹配的游戏")
                 text = "还没有收藏的游戏。\n在游戏卡片右键菜单或详情页里可以收藏。"
             else:
+                self._nomatch_page.set_title("没有匹配的游戏")
                 text = "试试别的关键词，或调整筛选条件。"
             self._nomatch_page.set_description(text)
             self._stack.set_visible_child_name("nomatch")
