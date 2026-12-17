@@ -17,6 +17,7 @@ from .config import Settings, db_path, screenshots_dir
 from .db import Library
 from .launcher import Launcher
 from .service import MatchService
+from .ui.motion import resolve_motion_level, system_animations_enabled
 from .ui.widgets import (
     CARD_THUMB_HEIGHT,
     CARD_THUMB_WIDTH,
@@ -79,6 +80,13 @@ class GalApp(Adw.Application):
         setup_css()
         Gtk.Window.set_default_icon_name(APP_ID)
 
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            gtk_settings.connect(
+                "notify::gtk-enable-animations",
+                lambda *_args: self.apply_motion(),
+            )
+
         self.library.close_stale_sessions()
 
         self.set_accels_for_action("win.preferences", ["<primary>comma"])
@@ -129,6 +137,23 @@ class GalApp(Adw.Application):
         }
         style_manager = Adw.StyleManager.get_default()
         style_manager.set_color_scheme(schemes.get(mode, Adw.ColorScheme.DEFAULT))
+
+    # ------------------------------------------------------------------
+    # motion / animations
+    # ------------------------------------------------------------------
+    def motion_level(self) -> str:
+        """Return the effective motion level (respecting reduced motion)."""
+        return resolve_motion_level(
+            self.settings.get("animations"), system_animations_enabled()
+        )
+
+    def apply_motion(self, mode: str | None = None) -> None:
+        """Apply the saved (or previewed) motion preference to the window."""
+        value = self.settings.get("animations") if mode is None else mode
+        level = resolve_motion_level(value, system_animations_enabled())
+        window = self.window
+        if window is not None:
+            window.apply_motion(level)
 
     # ------------------------------------------------------------------
     # theme / icons

@@ -138,6 +138,7 @@ class GameCard(Gtk.Box):
 
         self._hovered = False
         self._hover_timer = 0
+        self._hover_enter_timer = 0
         self._hover_layer.set_visible(False)
         self._play_overlay.set_visible(False)
         motion = Gtk.EventControllerMotion.new()
@@ -276,13 +277,24 @@ class GameCard(Gtk.Box):
         if self._hover_timer:
             GLib.source_remove(self._hover_timer)
             self._hover_timer = 0
+        if self._hover_enter_timer:
+            GLib.source_remove(self._hover_enter_timer)
+            self._hover_enter_timer = 0
         if hovered:
             self._hover_layer.set_visible(True)
             self._play_overlay.set_visible(True)
-            self.add_css_class("hovered")
+            # Add the class one frame later so the CSS transition has an
+            # initial state to animate from when the layers appear.
+            self._hover_enter_timer = GLib.timeout_add(16, self._apply_hovered_class)
         else:
             self.remove_css_class("hovered")
             self._hover_timer = GLib.timeout_add(220, self._hide_hover_widgets)
+
+    def _apply_hovered_class(self) -> bool:
+        self._hover_enter_timer = 0
+        if self._hovered:
+            self.add_css_class("hovered")
+        return False
 
     def _hide_hover_widgets(self) -> bool:
         self._hover_timer = 0

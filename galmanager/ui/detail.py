@@ -68,6 +68,8 @@ class GameDetailPage(Adw.NavigationPage):
         self._fav_button: Gtk.ToggleButton | None = None
         self._done_button: Gtk.ToggleButton | None = None
         self._ymgal_loading = False
+        self._motion_level = app.motion_level()
+        self._hero_bg: CoverImage | None = None
         self._wide_layout = self._compute_wide_layout()
         self._resize_source: int | None = None
         self.connect("map", self._on_page_map)
@@ -200,6 +202,11 @@ class GameDetailPage(Adw.NavigationPage):
             self._done_button.handler_unblock_by_func(self._on_completed_toggled)
         self._rebuild()
 
+    def set_motion_level(self, level: str) -> None:
+        self._motion_level = level if level in ("off", "subtle", "rich") else "off"
+        if self._hero_bg is not None:
+            self._hero_bg.set_drift_level(self._motion_level)
+
     def _clear(self) -> None:
         child = self._body.get_first_child()
         while child is not None:
@@ -209,6 +216,7 @@ class GameDetailPage(Adw.NavigationPage):
         self._timer_label = None
         self._play_button = None
         self._stop_button = None
+        self._hero_bg = None
 
     def _rebuild(self) -> None:
         game = self._game
@@ -358,6 +366,8 @@ class GameDetailPage(Adw.NavigationPage):
         bg.set_vexpand(True)
         bg.set_halign(Gtk.Align.FILL)
         bg.set_valign(Gtk.Align.FILL)
+        bg.set_drift_level(self._motion_level)
+        self._hero_bg = bg
         hero.attach(bg, 0, 0, 1, 1)
         if game.cover_path or game.vndb_id:
             self._load_hero_background(game, bg)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -297,6 +299,11 @@ class CoverImage(Gtk.Widget):
         self._texture = texture
         self._radius = float(radius)
         self._fit = fit
+        self._drift_level = "off"
+        self._drift_tick_id = 0
+        self._drift_last_draw = 0.0
+        self.connect("map", self._on_drift_map)
+        self.connect("unmap", self._stop_drift_tick)
         if seed is None:
             self._color = Gdk.RGBA()
             self._color.red, self._color.green, self._color.blue, self._color.alpha = 0.5, 0.5, 0.56, 0.18
@@ -310,6 +317,7 @@ class CoverImage(Gtk.Widget):
 
     def set_texture(self, texture: Gdk.Texture | None) -> None:
         self._texture = texture
+        self._sync_drift_tick()
         self.queue_draw()
 
     def get_texture(self) -> Gdk.Texture | None:
@@ -318,6 +326,49 @@ class CoverImage(Gtk.Widget):
     def set_seed(self, seed: str) -> None:
         self._color = hash_color(seed)
         self.queue_draw()
+
+    # -- slow Ken Burns drift (used by the detail hero backdrop) ---------
+    def set_drift_level(self, level: str) -> None:
+        self._drift_level = level if level in ("subtle", "rich") else "off"
+        self._sync_drift_tick()
+        self.queue_draw()
+
+    def _on_drift_map(self, *_args) -> None:
+        self._sync_drift_tick()
+
+    def _sync_drift_tick(self) -> None:
+        active = (
+            self._drift_level != "off"
+            and self._texture is not None
+            and self.get_mapped()
+        )
+        if active:
+            if not self._drift_tick_id:
+                self._drift_tick_id = self.add_tick_callback(self._on_drift_tick)
+        else:
+            self._stop_drift_tick()
+
+    def _stop_drift_tick(self, *_args) -> None:
+        if self._drift_tick_id:
+            try:
+                self.remove_tick_callback(self._drift_tick_id)
+            except Exception:
+                pass
+            self._drift_tick_id = 0
+
+    def _on_drift_tick(self, _widget, _clock) -> bool:
+        if (
+            self._drift_level == "off"
+            or self._texture is None
+            or not self.get_mapped()
+        ):
+            self._drift_tick_id = 0
+            return False
+        now = time.monotonic()
+        if now - self._drift_last_draw >= 0.033:
+            self._drift_last_draw = now
+            self.queue_draw()
+        return True
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:  # noqa: N802
         width = self.get_width()
@@ -341,9 +392,24 @@ class CoverImage(Gtk.Widget):
                     scale = max(width / tex_w, height / tex_h)
                 else:
                     scale = min(width / tex_w, height / tex_h)
+                drift = self._drift_level != "off" and self._fit == "cover"
+                pan_x = pan_y = 0.0
+                if drift:
+                    rich = self._drift_level == "rich"
+                    zoom = 1.14 if rich else 1.08
+                    sway = 1.0 if rich else 0.6
+                    scale *= zoom
+                    now = time.monotonic()
+                    pan_x = math.sin(now * 0.10 * sway) * (0.45 if rich else 0.28)
+                    pan_y = math.cos(now * 0.075 * sway) * (0.45 if rich else 0.28)
                 draw_w, draw_h = tex_w * scale, tex_h * scale
+                offset_x = (width - draw_w) / 2.0
+                offset_y = (height - draw_h) / 2.0
+                if drift:
+                    offset_x += pan_x * max(0.0, (draw_w - width) / 2.0)
+                    offset_y += pan_y * max(0.0, (draw_h - height) / 2.0)
                 target = Graphene.Rect()
-                target.init((width - draw_w) / 2.0, (height - draw_h) / 2.0, draw_w, draw_h)
+                target.init(offset_x, offset_y, draw_w, draw_h)
                 snapshot.append_texture(texture, target)
             else:
                 snapshot.append_color(self._color, bounds)

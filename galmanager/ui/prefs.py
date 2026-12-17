@@ -12,6 +12,7 @@ from ..config import THEMES, available_locales, data_dir
 from ..models import format_duration
 from ..potatovn import PotatoVNError, import_from_potatovn
 from .edit_dialog import _browse_file, _browse_folder
+from .motion import MOTION_KEYS, MOTION_MODES, normalize_motion
 from .widgets import label, open_folder, open_uri
 
 
@@ -58,6 +59,25 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._theme_row.set_selected(theme_index)
         self._theme_row.connect("notify::selected", self._on_theme_selected)
         ui_group.add(self._theme_row)
+
+        self._motion_keys = list(MOTION_KEYS)
+        current_motion = normalize_motion(app.settings.get("animations"))
+        try:
+            motion_index = self._motion_keys.index(current_motion)
+        except ValueError:
+            motion_index = len(self._motion_keys) - 1
+        self._motion_row = Adw.ComboRow()
+        self._motion_row.set_title("动态效果")
+        self._motion_row.set_subtitle(
+            "卡片浮起、页面过渡、错峰淡入、背景流动与详情漂移；"
+            "关闭后全部停用，系统开启减少动态效果时自动暂停"
+        )
+        self._motion_row.set_model(
+            Gtk.StringList.new([name for _key, name in MOTION_MODES])
+        )
+        self._motion_row.set_selected(motion_index)
+        self._motion_row.connect("notify::selected", self._on_motion_selected)
+        ui_group.add(self._motion_row)
         page.add(ui_group)
 
         # ---- Wine --------------------------------------------------------
@@ -397,14 +417,26 @@ class PreferencesDialog(Adw.PreferencesDialog):
             # Preview immediately while the dialog is open.
             self.app.apply_theme(self._theme_keys[index])
 
+    def _on_motion_selected(self, row: Adw.ComboRow, _param) -> None:
+        index = row.get_selected()
+        if 0 <= index < len(self._motion_keys):
+            self.app.apply_motion(self._motion_keys[index])
+
     def _on_closed(self, *_args) -> None:
         settings = self.app.settings
         before = settings.as_dict()
         theme_index = self._theme_row.get_selected()
         theme = self._theme_keys[theme_index] if 0 <= theme_index < len(self._theme_keys) else "system"
+        motion_index = self._motion_row.get_selected()
+        animations = (
+            self._motion_keys[motion_index]
+            if 0 <= motion_index < len(self._motion_keys)
+            else "rich"
+        )
         settings.update(
             {
                 "theme": theme,
+                "animations": animations,
                 "grid_columns": int(round(self._columns_row.get_value())),
                 "wine_binary": self._wine_row.get_text().strip() or "wine",
                 "default_prefix": self._prefix_row.get_text().strip(),
@@ -427,4 +459,5 @@ class PreferencesDialog(Adw.PreferencesDialog):
         if before.get("vndb_token") != settings.get("vndb_token"):
             self.app.client.token = str(settings.get("vndb_token") or "")
         self.app.apply_theme(theme)
+        self.app.apply_motion()
         self.app.window.on_settings_changed()

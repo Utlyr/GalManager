@@ -9,6 +9,7 @@ from gi.repository import Adw, Gtk
 from ..brands import Brand, collect_brands
 from ..ymgal import fetch_ymgal_organization_for_gid
 from .card import GameCard
+from .motion import stagger_fade_in
 from .widgets import (
     CoverImage,
     ImageViewer,
@@ -64,6 +65,7 @@ class BrandsPage(Adw.NavigationPage):
         self._overview_values: dict[str, Gtk.Label] = {}
         self._org_sync_active = False
         self._org_sync_attempted = False
+        self._motion_level = app.motion_level()
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -127,7 +129,11 @@ class BrandsPage(Adw.NavigationPage):
         self._nomatch_page.set_description("试试别的关键词。")
 
         self._stack = Gtk.Stack()
-        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE
+            if self._motion_level != "off"
+            else Gtk.StackTransitionType.NONE
+        )
         self._stack.set_transition_duration(150)
         self._stack.set_vexpand(True)
         self._stack.add_named(self._empty_page, "empty")
@@ -191,6 +197,15 @@ class BrandsPage(Adw.NavigationPage):
                 self._strip_item(key, title, icon_name, tone, self._overview_values)
             )
         return strip
+
+    def set_motion_level(self, level: str) -> None:
+        self._motion_level = level if level in ("off", "subtle", "rich") else "off"
+        if hasattr(self, "_stack"):
+            self._stack.set_transition_type(
+                Gtk.StackTransitionType.CROSSFADE
+                if self._motion_level != "off"
+                else Gtk.StackTransitionType.NONE
+            )
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._search_text = entry.get_text().strip().casefold()
@@ -330,8 +345,13 @@ class BrandsPage(Adw.NavigationPage):
             self._stack.set_visible_child_name("nomatch")
             return
 
+        cards = []
         for brand in visible:
-            self._flow.append(self._make_brand_card(brand))
+            card = self._make_brand_card(brand)
+            self._flow.append(card)
+            cards.append(card)
+        if self._motion_level != "off":
+            stagger_fade_in(cards, self._motion_level)
         self._stack.set_visible_child_name("grid")
 
 
@@ -381,6 +401,7 @@ class BrandGamesPage(Adw.NavigationPage):
         games_wrap.set_valign(Gtk.Align.START)
         games_wrap.set_hexpand(True)
         self.app.preload_covers(game.cover_path for game in brand.games)
+        cards: list[GameCard] = []
         for game in brand.games:
             card = GameCard(
                 self.app,
@@ -388,6 +409,10 @@ class BrandGamesPage(Adw.NavigationPage):
                 on_activate=lambda gid=game.id: self.app.window.show_detail(gid),
             )
             games_wrap.append(card)
+            cards.append(card)
+        motion_level = self.app.motion_level()
+        if motion_level != "off":
+            stagger_fade_in(cards, motion_level)
         if not brand.games:
             games_wrap.append(
                 label("这个会社下暂时没有游戏。", "small", "faint", wrap=True)

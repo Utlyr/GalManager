@@ -8,6 +8,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from ..models import Game, format_duration
 from .card import GameCard, short_playtime
+from .motion import stagger_fade_in
 from .widgets import clear_container, label
 
 SORT_MODES: list[tuple[str, str]] = [
@@ -131,6 +132,7 @@ class LibraryPage(Adw.NavigationPage):
         self._collection_box: Gtk.Box | None = None
         self._sidebar_paned: Gtk.Paned | None = None
         self._sidebar_save_source = 0
+        self._motion_level = app.motion_level()
 
         # ---- top header (only above the main area) ----------------------
         header = Adw.HeaderBar()
@@ -216,7 +218,11 @@ class LibraryPage(Adw.NavigationPage):
         self._nomatch_page = self._build_nomatch_page()
 
         self._stack = Gtk.Stack()
-        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE
+            if self._motion_level != "off"
+            else Gtk.StackTransitionType.NONE
+        )
         self._stack.set_transition_duration(150)
         self._stack.set_vexpand(True)
         self._stack.add_named(self._empty_page, "empty")
@@ -649,6 +655,15 @@ class LibraryPage(Adw.NavigationPage):
         self._nomatch_page = status
         return status
 
+    def set_motion_level(self, level: str) -> None:
+        self._motion_level = level if level in ("off", "subtle", "rich") else "off"
+        if hasattr(self, "_stack"):
+            self._stack.set_transition_type(
+                Gtk.StackTransitionType.CROSSFADE
+                if self._motion_level != "off"
+                else Gtk.StackTransitionType.NONE
+            )
+
     # ------------------------------------------------------------------
     def _restore_prefs(self) -> None:
         settings = self.app.settings
@@ -832,10 +847,14 @@ class LibraryPage(Adw.NavigationPage):
         # cards are built, so the GTK main thread never decodes images.
         self.app.preload_covers(game.cover_path for game in visible)
 
+        cards: list[GameCard] = []
         for index, game in enumerate(visible):
             card = GameCard(self.app, game, on_activate=lambda gid=game.id: self.app.window.show_detail(gid))
             self._grid.attach(card, index % columns, index // columns, 1, 1)
             self._cards[game.id] = card
+            cards.append(card)
+        if self._motion_level != "off":
+            stagger_fade_in(cards, self._motion_level)
 
         if not self._games:
             self._stack.set_visible_child_name("empty")

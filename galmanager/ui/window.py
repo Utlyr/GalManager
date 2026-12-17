@@ -20,6 +20,7 @@ from .brands import BrandGamesPage, BrandsPage
 from .detail import GameDetailPage
 from .edit_dialog import EditGameDialog, NoteEditorDialog, PlaytimeDialog
 from .library import LibraryPage
+from .motion import AnimatedBackdrop, animate_page_enter
 from .prefs import PreferencesDialog
 from .rematch_dialog import RematchDialog
 from .stats import StatsPage
@@ -47,7 +48,17 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._toast_overlay = Adw.ToastOverlay()
         self._toast_overlay.set_child(self._nav)
-        self.set_content(self._toast_overlay)
+        self._toast_overlay.set_hexpand(True)
+        self._toast_overlay.set_vexpand(True)
+
+        # Animated pastel gradient behind the whole window. It is a main child
+        # of the overlay so the navigation and toasts stay fully interactive.
+        self._backdrop = AnimatedBackdrop()
+        root_overlay = Gtk.Overlay()
+        root_overlay.set_child(self._backdrop)
+        root_overlay.add_overlay(self._toast_overlay)
+        self.set_content(root_overlay)
+        self._motion_level = "off"
 
         self._install_actions()
         self._install_drop_target()
@@ -60,11 +71,29 @@ class MainWindow(Adw.ApplicationWindow):
             lambda game_id, duration, code: GLib.idle_add(self._on_game_finished, game_id, duration, code)
         )
 
+        self.apply_motion(app.motion_level())
         GLib.timeout_add(1000, self._tick)
 
     # ------------------------------------------------------------------
     # setup helpers
     # ------------------------------------------------------------------
+    def apply_motion(self, level: str) -> None:
+        """Apply the effective motion level (off / subtle / rich)."""
+        level = level if level in ("off", "subtle", "rich") else "off"
+        self._motion_level = level
+        for name in ("motion-off", "motion-subtle", "motion-rich"):
+            self.remove_css_class(name)
+        self.add_css_class(f"motion-{level}")
+        try:
+            self._nav.set_animate_transitions(level != "off")
+        except Exception:
+            pass
+        self._backdrop.set_level(level)
+        self._library.set_motion_level(level)
+        if self._brands_page is not None:
+            self._brands_page.set_motion_level(level)
+        if self._detail_page is not None:
+            self._detail_page.set_motion_level(level)
     def _install_actions(self) -> None:
         actions = {
             "preferences": lambda *_: self.show_preferences(),
@@ -136,6 +165,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._nav.push(page)
         self._detail_page = page
         self._detail_page_id = game_id
+        animate_page_enter(page.get_child(), self._motion_level)
 
     def show_stats(self) -> None:
         if self._stats_page is None:
@@ -143,16 +173,21 @@ class MainWindow(Adw.ApplicationWindow):
             self._nav.add(self._stats_page)
         self._stats_page.refresh()
         self._nav.push_by_tag("stats")
+        animate_page_enter(self._stats_page.get_child(), self._motion_level)
 
     def show_brands(self) -> None:
         if self._brands_page is None:
             self._brands_page = BrandsPage(self.app)
             self._nav.add(self._brands_page)
+        self._brands_page.set_motion_level(self._motion_level)
         self._brands_page.refresh()
         self._nav.push_by_tag("brands")
+        animate_page_enter(self._brands_page.get_child(), self._motion_level)
 
     def show_brand_games(self, brand: Brand) -> None:
-        self._nav.push(BrandGamesPage(self.app, brand))
+        page = BrandGamesPage(self.app, brand)
+        self._nav.push(page)
+        animate_page_enter(page.get_child(), self._motion_level)
 
     def _on_nav_popped(self, _nav, page) -> None:
         if page is self._stats_page:
@@ -542,6 +577,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast(message)
 
     def on_settings_changed(self) -> None:
+        self.apply_motion(self.app.motion_level())
         self._library.refresh()
         self._refresh_brands_if_visible()
         if self._detail_page is not None:

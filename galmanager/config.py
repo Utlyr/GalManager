@@ -37,6 +37,9 @@ DEFAULTS = {
     "potatovn_db_path": "",
     # UI
     "theme": "system",
+    # Motion level: "off", "subtle" or "rich" (disabled automatically when
+    # the desktop has reduced motion / animations turned off).
+    "animations": "rich",
     "grid_columns": 5,
     "sidebar_width": 200,
     "window_width": 1180,
