@@ -21,6 +21,7 @@ from .ui.widgets import (
     CARD_THUMB_HEIGHT,
     CARD_THUMB_WIDTH,
     accent_color_from_pixbuf,
+    blur_pixbuf,
     file_texture,
     hash_rgb,
     pixbuf_to_texture,
@@ -252,12 +253,18 @@ class GalApp(Adw.Application):
             seen.add(path)
             self.cover_thumbnail(path)
 
-    def cover_blur_texture(self, path: str, callback=None) -> Gdk.Texture | None:
-        """Return a tiny blurred version of a cover for hero backdrops.
+    # Hero backdrop blur: keep a high enough resolution for the cover shapes to
+    # stay recognisable, then apply a small real blur so the result is smooth
+    # instead of the old pixelated downscale/upscale.
+    HERO_BLUR_SIZE = 640
+    HERO_BLUR_RADIUS = 2
+    HERO_BLUR_PASSES = 2
 
-        Downscale to a few pixels and upscale again with bilinear filtering —
-        a cheap "blur" that needs no extra dependencies. Results are cached
-        per file and decoded on the image worker pool.
+    def cover_blur_texture(self, path: str, callback=None) -> Gdk.Texture | None:
+        """Return a softly blurred, higher-resolution cover for hero backdrops.
+
+        The cover is scaled to a useful backdrop resolution and blurred with a
+        separable box blur in a background thread, then cached per file.
         """
         if not path:
             return None
@@ -281,13 +288,13 @@ class GalApp(Adw.Application):
             self._blur_waiters.setdefault(path, []).append(callback)
 
         def work():
-            pixbuf = scaled_pixbuf(path, 24, 32)
+            pixbuf = scaled_pixbuf(path, self.HERO_BLUR_SIZE, self.HERO_BLUR_SIZE)
             if pixbuf is None:
                 return None
-            width = max(1, pixbuf.get_width() * 12)
-            height = max(1, pixbuf.get_height() * 12)
-            return pixbuf.scale_simple(
-                width, height, GdkPixbuf.InterpType.BILINEAR
+            return blur_pixbuf(
+                pixbuf,
+                radius=self.HERO_BLUR_RADIUS,
+                passes=self.HERO_BLUR_PASSES,
             )
 
         def done(result) -> None:

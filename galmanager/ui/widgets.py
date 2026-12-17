@@ -130,6 +130,113 @@ def hash_rgb(seed: str) -> tuple[int, int, int]:
     return (int(red * 255), int(green * 255), int(blue * 255))
 
 
+def blur_pixbuf(
+    pixbuf: GdkPixbuf.Pixbuf | None,
+    radius: int = 2,
+    passes: int = 2,
+) -> GdkPixbuf.Pixbuf | None:
+    """Apply a separable box blur (repeated for a smooth Gaussian-like look).
+
+    Works on a contiguous 8-bit RGB copy so alpha channels and row padding do
+    not complicate the sliding-window loops. Runs off the GTK main thread.
+    """
+    if pixbuf is None:
+        return None
+    width = pixbuf.get_width()
+    height = pixbuf.get_height()
+    if width <= 1 or height <= 1:
+        return pixbuf
+    channels = pixbuf.get_n_channels()
+    stride = pixbuf.get_rowstride()
+    pixels = pixbuf.get_pixels()
+    if not pixels:
+        return pixbuf
+
+    src = bytearray(width * height * 3)
+    if channels == 3:
+        row_bytes = width * 3
+        for y in range(height):
+            source = y * stride
+            target = y * row_bytes
+            src[target : target + row_bytes] = pixels[source : source + row_bytes]
+    elif channels >= 4:
+        for y in range(height):
+            source = y * stride
+            target = y * width * 3
+            for x in range(width):
+                i = source + x * channels
+                j = target + x * 3
+                src[j] = pixels[i]
+                src[j + 1] = pixels[i + 1]
+                src[j + 2] = pixels[i + 2]
+    else:
+        for y in range(height):
+            source = y * stride
+            target = y * width * 3
+            for x in range(width):
+                value = pixels[source + x * channels]
+                j = target + x * 3
+                src[j] = value
+                src[j + 1] = value
+                src[j + 2] = value
+
+    radius = max(1, min(int(radius), min(width, height) // 2))
+    passes = max(1, int(passes))
+    window = radius * 2 + 1
+    tmp = bytearray(len(src))
+    row_bytes = width * 3
+
+    for _ in range(passes):
+        # Horizontal pass.
+        for y in range(height):
+            row = y * row_bytes
+            for c in range(3):
+                total = 0
+                for k in range(-radius, radius + 1):
+                    idx = 0 if k < 0 else (width - 1 if k >= width else k)
+                    total += src[row + idx * 3 + c]
+                for x in range(width):
+                    tmp[row + x * 3 + c] = total // window
+                    remove = x - radius
+                    if remove < 0:
+                        remove = 0
+                    add = x + radius + 1
+                    if add >= width:
+                        add = width - 1
+                    total += src[row + add * 3 + c] - src[row + remove * 3 + c]
+
+        # Vertical pass.
+        for x in range(width):
+            base = x * 3
+            for c in range(3):
+                total = 0
+                for k in range(-radius, radius + 1):
+                    idx = 0 if k < 0 else (height - 1 if k >= height else k)
+                    total += tmp[idx * row_bytes + base + c]
+                for y in range(height):
+                    src[y * row_bytes + base + c] = total // window
+                    remove = y - radius
+                    if remove < 0:
+                        remove = 0
+                    add = y + radius + 1
+                    if add >= height:
+                        add = height - 1
+                    total += tmp[add * row_bytes + base + c] - tmp[
+                        remove * row_bytes + base + c
+                    ]
+
+    data = GLib.Bytes.new(bytes(src))
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        data,
+        GdkPixbuf.Colorspace.RGB,
+        False,
+        8,
+        width,
+        height,
+        row_bytes,
+    )
+
+
 def pixbuf_to_texture(pixbuf: GdkPixbuf.Pixbuf | None) -> Gdk.Texture | None:
     """Turn an already-decoded pixbuf into a GDK texture without re-decoding."""
     if pixbuf is None:
