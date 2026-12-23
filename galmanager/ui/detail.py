@@ -17,7 +17,7 @@ from ..ymgal import (
     fetch_ymgal_for_gid,
 )
 from .collections import GameCollectionsDialog
-from .edit_dialog import NoteEditorDialog, SessionNoteDialog
+from .edit_dialog import NoteEditorDialog, SessionEditDialog
 from .markdown_view import MarkdownView
 from .widgets import (
     AdaptiveImage,
@@ -1337,10 +1337,16 @@ class GameDetailPage(Adw.NavigationPage):
         panel = self._panel("peach")
         total_sessions = int(self._stats.get("sessions") or len(self._sessions))
         subtitle = f"{total_sessions} 条" if self._sessions else ""
+        add_button = Gtk.Button.new_from_icon_name("list-add-symbolic")
+        add_button.set_tooltip_text("添加游玩记录")
+        add_button.add_css_class("flat")
+        add_button.set_valign(Gtk.Align.CENTER)
+        add_button.connect("clicked", lambda _b: self._open_session_add_dialog())
         panel.append(
             self._panel_header(
                 "游玩记录",
                 subtitle,
+                [add_button],
                 icon="document-open-recent-symbolic",
                 tone="peach",
             )
@@ -1348,7 +1354,8 @@ class GameDetailPage(Adw.NavigationPage):
         if not self._sessions:
             panel.append(
                 label(
-                    "还没有游玩记录。点击「开始游戏」后，本次时长会自动记录在这里。",
+                    "还没有游玩记录。点击「开始游戏」后会自动记录在这里，"
+                    "也可以点击右上角 + 手动添加。",
                     "small",
                     "faint",
                     wrap=True,
@@ -1364,6 +1371,8 @@ class GameDetailPage(Adw.NavigationPage):
             dot.add_css_class("session-dot")
             if session.source == "potatovn":
                 dot.add_css_class("session-dot-imported")
+            elif session.source == "manual":
+                dot.add_css_class("session-dot-manual")
             dot.set_valign(Gtk.Align.CENTER)
             dot.set_size_request(9, 9)
             row.append(dot)
@@ -1380,6 +1389,8 @@ class GameDetailPage(Adw.NavigationPage):
                 start = format_timestamp(session.started_at, "%H:%M")
                 end = format_timestamp(session.ended_at, "%H:%M") if session.ended_at else "—"
                 sub_text = f"{start} → {end}"
+                if session.source == "manual":
+                    sub_text += " · 手动添加"
             text.append(label(title_text, "session-title", wrap=True))
             text.append(label(sub_text, "tiny", "faint"))
             if session.note:
@@ -1392,17 +1403,25 @@ class GameDetailPage(Adw.NavigationPage):
             duration = label(format_duration(session.duration), "session-duration")
             duration.set_valign(Gtk.Align.CENTER)
             row.append(duration)
-            edit_note = Gtk.Button.new_from_icon_name("document-edit-symbolic")
-            edit_note.set_tooltip_text(
-                "编辑本次游玩备注" if session.note else "为本次游玩添加备注"
-            )
-            edit_note.add_css_class("flat")
-            edit_note.set_valign(Gtk.Align.CENTER)
-            edit_note.connect(
+            edit_button = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+            edit_button.set_tooltip_text("编辑游玩时间、时长与备注")
+            edit_button.add_css_class("flat")
+            edit_button.set_valign(Gtk.Align.CENTER)
+            edit_button.connect(
                 "clicked",
-                lambda _b, item=session: self._open_session_note_dialog(item),
+                lambda _b, item=session: self._open_session_edit_dialog(item),
             )
-            row.append(edit_note)
+            row.append(edit_button)
+            delete_button = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+            delete_button.set_tooltip_text("删除这条游玩记录")
+            delete_button.add_css_class("flat")
+            delete_button.add_css_class("session-delete")
+            delete_button.set_valign(Gtk.Align.CENTER)
+            delete_button.connect(
+                "clicked",
+                lambda _b, item=session: self._confirm_delete_session(item),
+            )
+            row.append(delete_button)
             list_box.append(row)
         panel.append(list_box)
         total = int(self._stats.get("sessions") or len(self._sessions))
@@ -1416,13 +1435,50 @@ class GameDetailPage(Adw.NavigationPage):
             panel.append(toggle)
         return panel
 
-    def _open_session_note_dialog(self, session: Session) -> None:
+    def _open_session_add_dialog(self) -> None:
         if self._game is None:
             return
         fresh = self.app.library.get_game(self.game_id)
         if fresh is None:
             return
-        SessionNoteDialog(self.app, fresh, session).present(self.app.window)
+        SessionEditDialog(self.app, fresh).present(self.app.window)
+
+    def _open_session_edit_dialog(self, session: Session) -> None:
+        if self._game is None:
+            return
+        fresh_game = self.app.library.get_game(self.game_id)
+        fresh_session = self.app.library.get_session(session.id)
+        if fresh_game is None or fresh_session is None:
+            return
+        SessionEditDialog(self.app, fresh_game, fresh_session).present(self.app.window)
+
+    def _confirm_delete_session(self, session: Session) -> None:
+        dialog = Adw.AlertDialog()
+        dialog.set_heading("删除这条游玩记录？")
+        if session.source == "potatovn":
+            when = format_timestamp(session.started_at, "%Y-%m-%d") + "（PotatoVN 日汇总）"
+        else:
+            when = format_timestamp(session.started_at, "%Y-%m-%d %H:%M")
+        dialog.set_body(
+            f"{when} · {format_duration(session.duration)}\n"
+            "删除后该游戏的累计游玩时长会相应减少，且无法恢复。"
+        )
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("delete", "删除")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response) -> None:
+            if response != "delete":
+                return
+            if self.app.library.delete_session(session.id):
+                self.app.window.on_game_changed(
+                    self.game_id, message="已删除游玩记录"
+                )
+
+        dialog.connect("response", on_response)
+        dialog.present(self.app.window)
 
     def _on_toggle_sessions(self, _button) -> None:
         self._sessions_expanded = not self._sessions_expanded

@@ -158,6 +158,36 @@ def format_timestamp(ts: int | None, fmt: str = "%Y-%m-%d") -> str:
     return time.strftime(fmt, time.localtime(ts))
 
 
+_DATE_TIME_FORMATS = (
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M",
+    "%Y/%m/%d %H:%M",
+    "%Y/%m/%d %H:%M:%S",
+)
+
+
+def format_local_datetime(ts: int | float | None) -> str:
+    """Format a timestamp for the manual play-session editor."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts or 0)))
+
+
+def parse_local_datetime(text: str | None) -> int | None:
+    """Parse a local ``YYYY-MM-DD HH:MM`` timestamp; return None if invalid."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    for fmt in _DATE_TIME_FORMATS:
+        try:
+            parsed = time.strptime(raw, fmt)
+            ts = int(time.mktime(parsed))
+        except (ValueError, OverflowError, OSError):
+            continue
+        if ts > 0:
+            return ts
+    return None
+
+
 def split_playtime(seconds: int | float | None) -> tuple[int, int, int]:
     """Split a duration into (hours, minutes, seconds)."""
     total = max(0, int(seconds or 0))

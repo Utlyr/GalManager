@@ -551,6 +551,14 @@ button.card-play image {
   background-image: linear-gradient(135deg, #b8a1ff, #7bd8c0);
   box-shadow: 0 0 0 2px alpha(#b8a1ff, 0.14);
 }
+.session-dot-manual {
+  background-image: linear-gradient(135deg, #ffb38a, #7bd8c0);
+  box-shadow: 0 0 0 2px alpha(#ffb38a, 0.14);
+}
+button.session-delete:hover {
+  color: #c01c28;
+  background-color: alpha(#e01b24, 0.10);
+}
 .session-title {
   font-weight: 600;
   font-size: 0.88em;

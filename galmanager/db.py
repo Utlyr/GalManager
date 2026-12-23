@@ -469,6 +469,90 @@ class Library:
             self._db.commit()
             return cur.rowcount > 0
 
+    def _refresh_last_played_locked(self, game_id: int) -> None:
+        """Keep games.last_played in sync with the latest session start."""
+        row = self._db.execute(
+            "SELECT MAX(started_at) AS latest FROM sessions WHERE game_id = ?",
+            (game_id,),
+        ).fetchone()
+        latest = int(row["latest"] or 0) if row else 0
+        self._db.execute(
+            "UPDATE games SET last_played = ? WHERE id = ?", (latest, game_id)
+        )
+
+    def add_session(
+        self,
+        game_id: int,
+        started_at: int,
+        duration: int,
+        note: str = "",
+        source: str = "manual",
+    ) -> int:
+        """Add a finished play session manually (or with an explicit source)."""
+        seconds = int(duration)
+        if seconds <= 0:
+            raise ValueError("duration must be positive")
+        started = int(started_at)
+        if started <= 0:
+            raise ValueError("started_at must be positive")
+        ended = started + seconds
+        text = str(note or "").strip()
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO sessions "
+                "(game_id, started_at, ended_at, duration, exit_code, heartbeat, "
+                "source, note) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
+                (game_id, started, ended, seconds, ended, str(source or "manual"), text),
+            )
+            self._refresh_last_played_locked(game_id)
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def update_session(
+        self,
+        session_id: int,
+        started_at: int,
+        duration: int,
+        note: str = "",
+    ) -> bool:
+        """Edit the start time, duration and note of a finished session."""
+        seconds = int(duration)
+        if seconds <= 0:
+            raise ValueError("duration must be positive")
+        started = int(started_at)
+        if started <= 0:
+            raise ValueError("started_at must be positive")
+        ended = started + seconds
+        text = str(note or "").strip()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT game_id FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            game_id = int(row["game_id"])
+            self._db.execute(
+                "UPDATE sessions SET started_at = ?, ended_at = ?, duration = ?, "
+                "heartbeat = ?, note = ? WHERE id = ?",
+                (started, ended, seconds, ended, text, session_id),
+            )
+            self._refresh_last_played_locked(game_id)
+            self._db.commit()
+            return True
+
+    def delete_session(self, session_id: int) -> bool:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT game_id FROM sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            game_id = int(row["game_id"])
+            self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            self._refresh_last_played_locked(game_id)
+            self._db.commit()
+            return True
+
     def recent_sessions(self, limit: int = 30) -> list[tuple[Session, str]]:
         with self._lock:
             rows = self._db.execute(

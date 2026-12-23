@@ -7,7 +7,13 @@ import time
 
 from gi.repository import Adw, GLib, Gtk
 
-from ..models import Game, format_duration, split_playtime
+from ..models import (
+    Game,
+    format_duration,
+    format_local_datetime,
+    parse_local_datetime,
+    split_playtime,
+)
 from .widgets import label
 
 
@@ -251,6 +257,122 @@ class SessionNoteDialog(Adw.Dialog):
         self.app.library.update_session_note(self.session.id, note)
         self.close()
         self.app.window.on_game_changed(self.game.id, message="已保存本次游玩备注")
+
+
+class SessionEditDialog(Adw.Dialog):
+    """Add a manual play session or edit an existing one."""
+
+    def __init__(self, app, game: Game, session=None) -> None:
+        super().__init__()
+        self.app = app
+        self.game = game
+        self.session = session
+        editing = session is not None
+        title = "编辑游玩记录" if editing else "添加游玩记录"
+        self.set_title(title)
+        self.set_content_width(520)
+        self.set_content_height(700)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(
+            Adw.WindowTitle(title=title, subtitle=game.display_title)
+        )
+        toolbar.add_top_bar(header)
+
+        action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        action_bar.set_margin_top(10)
+        action_bar.set_margin_bottom(10)
+        action_bar.set_margin_start(16)
+        action_bar.set_margin_end(16)
+        self._error_label = label("", "small", "error", wrap=True)
+        self._error_label.set_hexpand(True)
+        self._error_label.set_halign(Gtk.Align.START)
+        self._error_label.set_visible(False)
+        action_bar.append(self._error_label)
+        cancel = Gtk.Button(label="取消")
+        cancel.set_valign(Gtk.Align.CENTER)
+        cancel.connect("clicked", lambda _b: self.close())
+        action_bar.append(cancel)
+        save = Gtk.Button(label="保存")
+        save.set_valign(Gtk.Align.CENTER)
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save)
+        action_bar.append(save)
+        toolbar.add_bottom_bar(action_bar)
+
+        page = Adw.PreferencesPage()
+
+        time_group = Adw.PreferencesGroup(title="开始时间")
+        description = "本地时间，格式：YYYY-MM-DD HH:MM"
+        if editing and getattr(session, "source", "local") == "potatovn":
+            description += "。这是 PotatoVN 导入的日汇总记录，重新导入时会被覆盖。"
+        time_group.set_description(description)
+        initial_start = int(session.started_at) if editing else int(time.time())
+        self._start_row = Adw.EntryRow()
+        self._start_row.set_title("日期与时间")
+        self._start_row.set_text(format_local_datetime(initial_start))
+        now_button = Gtk.Button(label="现在")
+        now_button.set_tooltip_text("设为当前时间")
+        now_button.add_css_class("flat")
+        now_button.set_valign(Gtk.Align.CENTER)
+        now_button.connect(
+            "clicked",
+            lambda _b: self._start_row.set_text(format_local_datetime(int(time.time()))),
+        )
+        self._start_row.add_suffix(now_button)
+        time_group.add(self._start_row)
+        page.add(time_group)
+
+        duration_group = Adw.PreferencesGroup(title="游玩时长")
+        duration_group.set_description("这一次游玩持续了多久（小时 / 分钟 / 秒）")
+        initial_duration = int(session.duration) if editing else 0
+        self._spins = PlaytimeSpins(initial_duration)
+        self._spins.add_to(duration_group)
+        page.add(duration_group)
+
+        note_group = Adw.PreferencesGroup(title="备注")
+        note_group.set_description("可选，例如：打到共通线、走完了某条支线")
+        note_scroller, self._note_view = make_note_editor(
+            getattr(session, "note", "") if editing else "", height=80
+        )
+        note_scroller.set_margin_top(4)
+        note_scroller.set_margin_start(12)
+        note_scroller.set_margin_end(12)
+        note_scroller.set_margin_bottom(8)
+        note_group.add(note_scroller)
+        page.add(note_group)
+
+        toolbar.set_content(page)
+        self.set_child(toolbar)
+
+    def _set_error(self, text: str) -> None:
+        self._error_label.set_label(text)
+        self._error_label.set_visible(bool(text))
+
+    def _on_save(self, _button=None) -> None:
+        started_at = parse_local_datetime(self._start_row.get_text())
+        if started_at is None or started_at <= 0:
+            self._set_error("开始时间格式无效，请填写如 2026-12-23 20:30 的时间。")
+            return
+        duration = self._spins.total_seconds()
+        if duration <= 0:
+            self._set_error("游玩时长必须大于 0 秒。")
+            return
+        note = note_editor_text(self._note_view)
+        if self.session is None:
+            self.app.library.add_session(self.game.id, started_at, duration, note)
+            message = "已添加游玩记录"
+        else:
+            updated = self.app.library.update_session(
+                self.session.id, started_at, duration, note
+            )
+            if not updated:
+                self._set_error("这条游玩记录已不存在，可能已被删除。")
+                return
+            message = "已更新游玩记录"
+        self.close()
+        self.app.window.on_game_changed(self.game.id, message=message)
 
 
 def parse_env_text(text: str) -> dict[str, str]:
