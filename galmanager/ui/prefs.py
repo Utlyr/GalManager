@@ -9,17 +9,42 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from .. import __version__
 from ..ai import DEFAULT_BASE_URL, DEFAULT_MODEL
 from ..config import THEMES, available_locales, data_dir
+from ..errors import ERR_BACKUP_GAME_RUNNING, GalManagerError, make_error
+from ..library_backup import (
+    BACKUP_SUFFIX,
+    default_export_filename,
+    export_backup,
+    import_backup,
+)
 from ..models import format_duration
 from ..potatovn import PotatoVNError, import_from_potatovn
 from .edit_dialog import _browse_file, _browse_folder
 from .motion import MOTION_KEYS, MOTION_MODES, normalize_motion
-from .widgets import label, open_folder, open_uri
+from .widgets import label, open_folder, open_uri, run_async
+
+
+def ensure_backup_path(path: str) -> str:
+    """Ensure a chosen export path ends with a zip suffix."""
+    cleaned = str(path).strip()
+    if not cleaned:
+        return cleaned
+    if cleaned.lower().endswith(".zip"):
+        return cleaned
+    return cleaned + BACKUP_SUFFIX
+
+
+def _readable_error(exc: BaseException, fallback: str) -> str:
+    if isinstance(exc, GalManagerError):
+        return str(exc)
+    return f"{fallback}：{exc}"
 
 
 class PreferencesDialog(Adw.PreferencesDialog):
     def __init__(self, app) -> None:
         super().__init__()
         self.app = app
+        self._closed = False
+        self._backup_busy = False
         self.set_title("设置")
         self.set_content_width(620)
         self.set_content_height(700)
@@ -269,6 +294,43 @@ class PreferencesDialog(Adw.PreferencesDialog):
         data_row.add_suffix(open_button)
         data_row.set_activatable_widget(open_button)
         data_group.add(data_row)
+
+        self._export_row = Adw.ActionRow()
+        self._export_row.set_title("导出完整备份")
+        self._export_row.set_subtitle(
+            "导出数据库、封面与脱敏设置（不含 API Key / Token），保存为 .gmbackup.zip"
+        )
+        self._export_button = Gtk.Button(label="导出")
+        self._export_button.add_css_class("suggested-action")
+        self._export_button.set_valign(Gtk.Align.CENTER)
+        self._export_button.connect("clicked", self._on_export_clicked)
+        self._export_row.add_suffix(self._export_button)
+        self._export_row.set_activatable_widget(self._export_button)
+        data_group.add(self._export_row)
+
+        self._import_row = Adw.ActionRow()
+        self._import_row.set_title("导入备份")
+        self._import_row.set_subtitle(
+            "从 .gmbackup.zip / .zip 覆盖恢复当前游戏库；导入前会自动备份当前库，并替换现有全部数据"
+        )
+        self._import_button = Gtk.Button(label="导入")
+        self._import_button.add_css_class("destructive-action")
+        self._import_button.set_valign(Gtk.Align.CENTER)
+        self._import_button.connect("clicked", self._on_import_clicked)
+        self._import_row.add_suffix(self._import_button)
+        self._import_row.set_activatable_widget(self._import_button)
+        data_group.add(self._import_row)
+
+        self._backup_status = label(
+            "导出/导入均在后台执行；备份包内不会包含 API Key 与 VNDB Token。",
+            "tiny",
+            "faint",
+            wrap=True,
+            selectable=True,
+        )
+        self._backup_status.set_margin_start(12)
+        self._backup_status.set_margin_top(4)
+        data_group.add(self._backup_status)
         page.add(data_group)
 
         # ---- About -------------------------------------------------------
@@ -411,6 +473,252 @@ class PreferencesDialog(Adw.PreferencesDialog):
             f"{summary.get('imported_sessions', 0)} 条记录"
         )
 
+    # ------------------------------------------------------------------
+    # Full library backup export / import
+    # ------------------------------------------------------------------
+    def _set_backup_status(self, text: str, error: bool = False) -> None:
+        if self._closed:
+            return
+        self._backup_status.set_label(text)
+        self._backup_status.remove_css_class("error")
+        self._backup_status.remove_css_class("faint")
+        if error:
+            self._backup_status.add_css_class("error")
+        else:
+            self._backup_status.add_css_class("faint")
+
+    def _set_backup_busy(self, busy: bool) -> None:
+        self._backup_busy = bool(busy)
+        if self._closed:
+            return
+        sensitive = not busy
+        self._export_button.set_sensitive(sensitive)
+        self._import_button.set_sensitive(sensitive)
+
+    def _check_no_running_games(self) -> bool:
+        running = sorted(int(item) for item in self.app.launcher.running_ids())
+        if not running:
+            return True
+        error = make_error(
+            ERR_BACKUP_GAME_RUNNING,
+            "存在正在运行的游戏，无法导入备份，请先停止游戏后再试",
+            stage="prefs.import_backup",
+            details={"running_ids": running},
+        )
+        text = str(error)
+        self._set_backup_status(text, error=True)
+        self.app.window.toast(text, 6)
+        return False
+
+    def _reload_settings_fields(self) -> None:
+        """Sync dialog widgets after an import applied settings in the background."""
+        settings = self.app.settings
+        try:
+            columns = int(settings.get("grid_columns") or 5)
+        except (TypeError, ValueError):
+            columns = 5
+        self._columns_row.set_value(max(2, min(10, columns)))
+        theme = str(settings.get("theme") or "system")
+        try:
+            theme_index = self._theme_keys.index(theme)
+        except ValueError:
+            theme_index = 0
+        self._theme_row.set_selected(theme_index)
+        motion = normalize_motion(settings.get("animations"))
+        try:
+            motion_index = self._motion_keys.index(motion)
+        except ValueError:
+            motion_index = len(self._motion_keys) - 1
+        self._motion_row.set_selected(motion_index)
+        self._wine_row.set_text(str(settings.get("wine_binary") or "wine"))
+        self._prefix_row.set_text(str(settings.get("default_prefix") or ""))
+        self._debug_row.set_text(str(settings.get("wine_debug") or ""))
+        self._locale_row.set_text(str(settings.get("default_locale") or ""))
+        tracking = str(settings.get("tracking_mode") or "process")
+        self._tracking_row.set_selected(1 if tracking == "focus" else 0)
+        self._shots_row.set_active(bool(settings.get("show_screenshots")))
+        self._suggestive_row.set_active(bool(settings.get("allow_suggestive")))
+        self._token_row.set_text(str(settings.get("vndb_token") or ""))
+        self._pvn_path_row.set_text(
+            str(settings.get("potatovn_db_path") or "").strip()
+        )
+        self._ai_base_row.set_text(
+            str(settings.get("ai_base_url") or DEFAULT_BASE_URL)
+        )
+        self._ai_model_row.set_text(str(settings.get("ai_model") or DEFAULT_MODEL))
+        self._ai_key_row.set_text(str(settings.get("ai_api_key") or ""))
+
+    def _on_export_clicked(self, _button=None) -> None:
+        if self._backup_busy:
+            return
+        dialog = Gtk.FileDialog()
+        dialog.set_title("导出完整备份")
+        dialog.set_modal(True)
+        dialog.set_initial_name(default_export_filename())
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        backup_filter = Gtk.FileFilter()
+        backup_filter.set_name("GalManager 完整备份 (*.gmbackup.zip)")
+        backup_filter.add_pattern("*.gmbackup.zip")
+        backup_filter.add_pattern("*.GMBACKUP.ZIP")
+        zip_filter = Gtk.FileFilter()
+        zip_filter.set_name("ZIP 压缩包 (*.zip)")
+        zip_filter.add_pattern("*.zip")
+        zip_filter.add_pattern("*.ZIP")
+        filters.append(backup_filter)
+        filters.append(zip_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(backup_filter)
+        home = Path.home()
+        if home.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(home)))
+
+        def done(dlg, result) -> None:
+            try:
+                gfile = dlg.save_finish(result)
+            except (GLib.Error, TypeError, ValueError):
+                return
+            if gfile is None:
+                return
+            path = gfile.get_path()
+            if path:
+                self._start_export(ensure_backup_path(path))
+
+        dialog.save(self.app.window, None, done)
+
+    def _start_export(self, path: str) -> None:
+        if self._backup_busy or not path:
+            return
+        self._set_backup_busy(True)
+        self._set_backup_status(f"正在导出完整备份到 {path} …")
+        app = self.app
+
+        def work():
+            return export_backup(app.library, app.settings, path)
+
+        def done(result) -> None:
+            self._set_backup_busy(False)
+            summary = (
+                f"已导出完整备份：{result.game_count} 个游戏、"
+                f"{result.session_count} 条游玩记录、{result.cover_count} 个封面。\n"
+                f"文件：{result.archive_path}"
+            )
+            self._set_backup_status(summary)
+            app.window.toast(f"已导出完整备份：{result.archive_path}", 8)
+
+        def failed(exc: BaseException) -> None:
+            self._set_backup_busy(False)
+            text = _readable_error(exc, "导出完整备份失败")
+            self._set_backup_status(text, error=True)
+            app.window.toast(text, 8)
+
+        run_async(work, done, failed)
+
+    def _on_import_clicked(self, _button=None) -> None:
+        if self._backup_busy:
+            return
+        if not self._check_no_running_games():
+            return
+        dialog = Gtk.FileDialog()
+        dialog.set_title("导入备份")
+        dialog.set_modal(True)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        backup_filter = Gtk.FileFilter()
+        backup_filter.set_name("GalManager 备份 (*.gmbackup.zip, *.zip)")
+        for pattern in ("*.gmbackup.zip", "*.GMBACKUP.ZIP", "*.zip", "*.ZIP"):
+            backup_filter.add_pattern(pattern)
+        filters.append(backup_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(backup_filter)
+
+        def done(dlg, result) -> None:
+            try:
+                gfile = dlg.open_finish(result)
+            except (GLib.Error, TypeError, ValueError):
+                return
+            if gfile is not None and gfile.get_path():
+                self._confirm_import(gfile.get_path())
+
+        dialog.open(self.app.window, None, done)
+
+    def _confirm_import(self, path: str) -> None:
+        if not self._check_no_running_games():
+            return
+        dialog = Adw.AlertDialog()
+        dialog.set_heading("导入备份并覆盖当前游戏库？")
+        dialog.set_body(
+            f"将使用所选备份替换当前游戏库（覆盖恢复）：\n{path}\n\n"
+            "当前全部游戏、游玩记录、合集、备注与封面都会被备份内容替换。"
+            "导入前会自动备份当前数据库到数据目录的 backups/ 文件夹。"
+        )
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("import", "覆盖导入")
+        dialog.set_response_appearance("import", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response) -> None:
+            if response != "import":
+                return
+            if self._backup_busy:
+                return
+            if not self._check_no_running_games():
+                return
+            self._start_import(path)
+
+        dialog.connect("response", on_response)
+        dialog.present(self)
+
+    def _start_import(self, path: str) -> None:
+        if self._backup_busy or not path:
+            return
+        self._set_backup_busy(True)
+        self._set_backup_status(f"正在校验并导入备份：{path} …")
+        app = self.app
+
+        def work():
+            return import_backup(
+                app.library,
+                app.settings,
+                path,
+                running_ids=app.launcher.running_ids(),
+            )
+
+        def done(result) -> None:
+            self._set_backup_busy(False)
+            if result.library is not app.library:
+                app.library = result.library
+                app.launcher.library = result.library
+            if not self._closed:
+                self._reload_settings_fields()
+            app.window.on_library_reloaded()
+            lines = [
+                f"导入完成：{result.game_count} 个游戏、"
+                f"{result.session_count} 条游玩记录、{result.cover_count} 个封面。"
+            ]
+            if result.settings_applied:
+                lines.append(
+                    f"已恢复 {result.settings_applied} 项非敏感设置"
+                    "（本机 API Key / VNDB Token 保持不变）。"
+                )
+            if result.backup_path:
+                lines.append(f"导入前自动备份：{result.backup_path}")
+            self._set_backup_status("\n".join(lines))
+            toast = (
+                f"备份导入完成：{result.game_count} 个游戏、"
+                f"{result.session_count} 条游玩记录"
+            )
+            if result.backup_path:
+                toast += f"；导入前备份：{result.backup_path}"
+            app.window.toast(toast, 8)
+
+        def failed(exc: BaseException) -> None:
+            self._set_backup_busy(False)
+            text = _readable_error(exc, "导入备份失败")
+            self._set_backup_status(text, error=True)
+            app.window.toast(text, 8)
+
+        run_async(work, done, failed)
+
     def _on_theme_selected(self, row: Adw.ComboRow, _param) -> None:
         index = row.get_selected()
         if 0 <= index < len(self._theme_keys):
@@ -423,6 +731,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.app.apply_motion(self._motion_keys[index])
 
     def _on_closed(self, *_args) -> None:
+        self._closed = True
+        if self._backup_busy:
+            # A background export/import is still running; do not write stale
+            # dialog values over settings that an import may be applying.
+            return
         settings = self.app.settings
         before = settings.as_dict()
         theme_index = self._theme_row.get_selected()

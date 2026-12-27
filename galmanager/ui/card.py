@@ -116,15 +116,29 @@ class GameCard(Gtk.Box):
         self._fav_badge.set_visible(bool(game.favorite))
         overlay.add_overlay(self._fav_badge)
 
+        status_badges = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        status_badges.set_halign(Gtk.Align.START)
+        status_badges.set_valign(Gtk.Align.START)
+        status_badges.set_margin_top(8)
+        status_badges.set_margin_start(8)
         self._done_badge = Gtk.Label(label="✓ 已通关")
         self._done_badge.add_css_class("badge")
         self._done_badge.add_css_class("badge-done")
         self._done_badge.set_halign(Gtk.Align.START)
-        self._done_badge.set_valign(Gtk.Align.START)
-        self._done_badge.set_margin_top(8)
-        self._done_badge.set_margin_start(8)
         self._done_badge.set_visible(bool(game.completed))
-        overlay.add_overlay(self._done_badge)
+        status_badges.append(self._done_badge)
+
+        self._missing_badge = Gtk.Label(label="⚠ 路径失效")
+        self._missing_badge.add_css_class("badge")
+        self._missing_badge.add_css_class("badge-missing")
+        self._missing_badge.set_halign(Gtk.Align.START)
+        self._missing_badge.set_visible(bool(game.is_missing))
+        if game.is_missing:
+            self._missing_badge.set_tooltip_text(
+                f"可执行文件不存在：{game.exe_path or '（未配置路径）'}"
+            )
+        status_badges.append(self._missing_badge)
+        overlay.add_overlay(status_badges)
 
         self._running_badge = Gtk.Label(label="▶ 游玩中")
         self._running_badge.add_css_class("badge")
@@ -147,6 +161,7 @@ class GameCard(Gtk.Box):
         self.add_controller(motion)
 
         self._apply_tint(self.app.cover_color(game.cover_path, seed))
+        self._update_missing_state()
         self._load_cover()
 
         # left click → open detail page
@@ -324,6 +339,18 @@ class GameCard(Gtk.Box):
         top = rect.get_y()
         return left <= x <= left + width and top <= y <= top + height
 
+    def _update_missing_state(self) -> None:
+        missing = bool(self.game.is_missing)
+        self._missing_badge.set_visible(missing)
+        if missing:
+            self._missing_badge.set_tooltip_text(
+                f"可执行文件不存在：{self.game.exe_path or '（未配置路径）'}"
+            )
+            self.add_css_class("missing-path")
+        else:
+            self._missing_badge.set_tooltip_text("")
+            self.remove_css_class("missing-path")
+
     def refresh(self, game: Game) -> None:
         """Update badges after the game record changed."""
         self.game = game
@@ -332,6 +359,7 @@ class GameCard(Gtk.Box):
         self._fav_badge.set_visible(bool(game.favorite))
         self._done_badge.set_visible(bool(game.completed))
         self._time_badge.set_label(short_playtime(game.played_seconds))
+        self._update_missing_state()
         self.update_running()
 
     # ------------------------------------------------------------------
@@ -384,6 +412,7 @@ class GameCard(Gtk.Box):
         entries = [
             ("停止游戏" if running else "开始游戏", "media-playback-stop-symbolic" if running else "media-playback-start-symbolic",
              lambda: self.app.window.stop_game(self.game) if running else self.app.window.play_game(self.game)),
+            ("重新定位可执行文件", "document-open-symbolic", lambda: self.app.window.relocate_game(self.game)),
             ("编辑信息", "document-edit-symbolic", lambda: self.app.window.show_edit_dialog(self.game)),
             ("编辑备注", "accessories-text-editor-symbolic", lambda: self.app.window.show_note_dialog(self.game)),
             ("管理合集", "folder-symbolic", lambda: self._open_collections()),

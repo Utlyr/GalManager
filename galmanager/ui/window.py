@@ -11,8 +11,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from .. import __version__
 from ..brands import Brand
+from ..errors import GalManagerError
+from ..exe_relocate import (
+    is_executable_missing,
+    missing_games,
+    relocate_executable,
+)
 from ..launcher import LaunchError
 from ..models import Game, format_duration
+from ..save_auto import PHASE_AFTER, PHASE_BEFORE, AutoBackupManager
 from ..service import preferred_title
 from ..ymgal import merge_ymgal_into_meta
 from .add_dialog import AddGameDialog
@@ -25,6 +32,49 @@ from .prefs import PreferencesDialog
 from .rematch_dialog import RematchDialog
 from .stats import StatsPage
 from .widgets import open_folder, run_async
+
+
+def format_relocation_error(exc: BaseException) -> str:
+    """Readable Chinese error text for relocation failures."""
+    if isinstance(exc, GalManagerError):
+        return f"{exc.message}（{exc.error_code}）"
+    text = str(exc).strip()
+    return f"重新定位失败：{text}" if text else "重新定位失败"
+
+
+def relocation_initial_folder(game: Game | None, settings=None) -> str:
+    """Pick a sensible starting directory for the executable picker."""
+    candidates: list[str] = []
+    if game is not None:
+        raw_exe = str(game.exe_path or "").strip()
+        if raw_exe:
+            candidates.append(os.path.dirname(os.path.expanduser(raw_exe)))
+        raw_work = str(game.work_dir or "").strip()
+        if raw_work:
+            candidates.append(os.path.expanduser(raw_work))
+    if settings is not None:
+        last_dir = str(settings.get("last_add_dir") or "").strip()
+        if last_dir:
+            candidates.append(last_dir)
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate):
+            return candidate
+    home = os.path.expanduser("~")
+    return home if home and os.path.isdir(home) else ""
+
+
+def missing_games_summary(games: list[Game]) -> str:
+    """Short summary shown when one or more game executables are missing."""
+    games = list(games or [])
+    if not games:
+        return ""
+    titles = [game.display_title for game in games[:3]]
+    more = " 等" if len(games) > 3 else ""
+    return (
+        f"发现 {len(games)} 个游戏的可执行文件路径失效："
+        f"{'、'.join(titles)}{more}。"
+        "请右键游戏卡片或到详情页重新定位可执行文件。"
+    )
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -40,6 +90,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._stats_page: StatsPage | None = None
         self._brands_page: BrandsPage | None = None
         self._detail_page_id: int | None = None
+        self._known_missing_ids: set[int] = set()
+        self._suppress_missing_check = False
 
         self._nav = Adw.NavigationView()
         self._library = LibraryPage(app)
@@ -71,8 +123,20 @@ class MainWindow(Adw.ApplicationWindow):
             lambda game_id, duration, code: GLib.idle_add(self._on_game_finished, game_id, duration, code)
         )
 
+        self._auto_backup = AutoBackupManager(
+            app.library,
+            app.settings,
+            on_result=lambda game_id, phase, result: GLib.idle_add(
+                self._on_auto_backup_result, game_id, phase, result
+            ),
+            on_error=lambda game_id, phase, exc: GLib.idle_add(
+                self._on_auto_backup_error, game_id, phase, exc
+            ),
+        )
+
         self.apply_motion(app.motion_level())
         GLib.timeout_add(1000, self._tick)
+        GLib.idle_add(self._initial_missing_check)
 
     # ------------------------------------------------------------------
     # setup helpers
@@ -99,6 +163,7 @@ class MainWindow(Adw.ApplicationWindow):
             "preferences": lambda *_: self.show_preferences(),
             "about": lambda *_: self.show_about(),
             "refresh-covers": lambda *_: self.refresh_covers(),
+            "check-missing-paths": lambda *_: self.check_missing_paths(manual=True),
             "back": lambda *_: self._nav.pop() if self._nav.get_navigation_stack().get_n_items() > 1 else None,
         }
         for name, callback in actions.items():
@@ -280,6 +345,139 @@ class MainWindow(Adw.ApplicationWindow):
             open_folder(folder)
         else:
             self.toast("找不到游戏文件夹")
+
+    # ------------------------------------------------------------------
+    # missing executable detection / relocation
+    # ------------------------------------------------------------------
+    def _initial_missing_check(self) -> bool:
+        self.check_missing_paths(manual=False)
+        return False
+
+    def on_library_refreshed(self) -> None:
+        if getattr(self, "_suppress_missing_check", False):
+            return
+        self.check_missing_paths(manual=False)
+
+    def check_missing_paths(self, manual: bool = False) -> list[Game]:
+        if manual:
+            library_page = getattr(self, "_library", None)
+            if library_page is not None and not getattr(self, "_suppress_missing_check", False):
+                self._suppress_missing_check = True
+                try:
+                    library_page.refresh()
+                finally:
+                    self._suppress_missing_check = False
+        missing = list(missing_games(self.app.library))
+        ids = {game.id for game in missing}
+        known = getattr(self, "_known_missing_ids", None)
+        newly = ids - (known or set())
+        self._known_missing_ids = ids
+        if not missing:
+            if manual:
+                self.toast("所有游戏的可执行文件路径均有效")
+            return []
+        if manual:
+            self._show_missing_games_dialog(missing)
+        elif newly or known is None:
+            self.toast(missing_games_summary(missing), 6)
+        return missing
+
+    def _show_missing_games_dialog(self, missing: list[Game]) -> None:
+        dialog = Adw.AlertDialog()
+        dialog.set_heading(f"发现 {len(missing)} 个失效路径")
+        lines = [f"· {game.display_title}：{game.exe_path or '（未配置路径）'}" for game in missing[:8]]
+        if len(missing) > 8:
+            lines.append(f"…以及其它 {len(missing) - 8} 个游戏")
+        dialog.set_body(
+            "\n".join(lines)
+            + "\n\n请在游戏卡片右键菜单或游戏详情页中点击「重新定位可执行文件」修复。"
+        )
+        dialog.add_response("close", "知道了")
+        dialog.set_default_response("close")
+        dialog.set_close_response("close")
+        dialog.present(self)
+
+    def _show_error_dialog(self, heading: str, body: str) -> None:
+        dialog = Adw.AlertDialog()
+        dialog.set_heading(heading)
+        dialog.set_body(body)
+        dialog.add_response("close", "知道了")
+        dialog.set_default_response("close")
+        dialog.set_close_response("close")
+        dialog.present(self)
+
+    def _prompt_missing_executable(self, game: Game) -> None:
+        dialog = Adw.AlertDialog()
+        dialog.set_heading("游戏可执行文件不存在")
+        dialog.set_body(
+            f"「{game.display_title}」的可执行文件不存在：\n"
+            f"{game.exe_path or '（未配置路径）'}\n\n"
+            "请重新定位可执行文件后再启动。"
+        )
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("relocate", "重新定位…")
+        dialog.set_response_appearance("relocate", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("relocate")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response) -> None:
+            if response == "relocate":
+                self.relocate_game(game)
+
+        dialog.connect("response", on_response)
+        dialog.present(self)
+
+    def relocate_game(self, game: Game | None) -> None:
+        if game is None:
+            return
+        fresh = self.app.library.get_game(game.id)
+        if fresh is None:
+            self.toast("这个游戏已不在库中")
+            return
+        dialog = Gtk.FileDialog()
+        dialog.set_title("重新定位可执行文件")
+        dialog.set_modal(True)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        exe_filter = Gtk.FileFilter()
+        exe_filter.set_name("Windows 可执行文件 (*.exe, *.bat, *.lnk)")
+        for pattern in ("*.exe", "*.EXE", "*.bat", "*.BAT", "*.lnk", "*.LNK"):
+            exe_filter.add_pattern(pattern)
+        filters.append(exe_filter)
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("所有文件")
+        all_filter.add_pattern("*")
+        filters.append(all_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(exe_filter)
+        initial = relocation_initial_folder(fresh, self.app.settings)
+        if initial:
+            dialog.set_initial_folder(Gio.File.new_for_path(initial))
+
+        def done(dlg, result) -> None:
+            try:
+                gfile = dlg.open_finish(result)
+            except GLib.Error:
+                return
+            if gfile is None:
+                return
+            path = gfile.get_path()
+            if path:
+                self.apply_relocation(fresh.id, path)
+
+        dialog.open(self, None, done)
+
+    def apply_relocation(self, game_id: int, new_path: str) -> Game | None:
+        try:
+            updated = relocate_executable(self.app.library, game_id, new_path)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            message = format_relocation_error(exc)
+            self._show_error_dialog("重新定位失败", message)
+            return None
+        self.on_game_changed(
+            game_id,
+            message=f"已重新定位「{updated.display_title}」的可执行文件",
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # adding games
@@ -468,13 +666,16 @@ class MainWindow(Adw.ApplicationWindow):
         if launcher.is_running(fresh.id):
             self.toast("游戏已经在运行了")
             return
-        warnings = launcher.preflight(fresh)
-        if not os.path.isfile(os.path.expanduser(fresh.exe_path)):
-            self.toast("找不到游戏可执行文件，请检查是否被移动")
+        if is_executable_missing(fresh):
+            self._prompt_missing_executable(fresh)
             return
+        warnings = launcher.preflight(fresh)
         if launcher.resolved_wine(fresh) is None:
             self.toast(f"找不到 Wine（{launcher.wine_binary(fresh)}）。请安装 wine 或在设置中修改路径。", 6)
             return
+        # Start the pre-launch snapshot off the GTK thread; failure or skip
+        # never blocks launching or affects playtime accounting.
+        self._auto_backup.trigger(fresh.id, PHASE_BEFORE)
         try:
             launcher.launch(fresh)
         except LaunchError as exc:
@@ -528,7 +729,43 @@ class MainWindow(Adw.ApplicationWindow):
                 self.toast(f"「{game.display_title}」已结束（退出码 {exit_code}）· 本次 {format_duration(duration)}", 5)
             else:
                 self.toast(f"「{game.display_title}」已结束 · 本次游玩 {format_duration(duration)}")
+        # Watcher calls on_finished for normal exit, stop() and abnormal exit.
+        self._auto_backup.trigger(game_id, PHASE_AFTER)
         return False
+
+    def _on_auto_backup_result(self, game_id: int, phase: str, result) -> bool:
+        if result is None:
+            return False
+        if not getattr(result, "created", False):
+            return False
+        prefix = "启动前" if phase == PHASE_BEFORE else "游戏结束后"
+        skipped = len(getattr(result, "skipped_paths", []) or [])
+        extra = f"，跳过 {skipped} 个不可用路径" if skipped else ""
+        self.toast(
+            f"{prefix}已自动备份存档（{result.file_count} 个文件{extra}）"
+        )
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.refresh_soft()
+        return False
+
+    def _on_auto_backup_error(
+        self, game_id: int, phase: str, exc: BaseException
+    ) -> bool:
+        prefix = "启动前" if phase == PHASE_BEFORE else "游戏结束后"
+        self.toast(f"{prefix}自动备份失败：{exc}", 5)
+        return False
+
+    def on_save_panel_changed(
+        self, game_id: int, message: str | None = None
+    ) -> None:
+        self._library.refresh()
+        self._refresh_brands_if_visible()
+        if self._detail_page is not None and self._detail_page_id == game_id:
+            self._detail_page.refresh_soft()
+        if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
+            self._stats_page.refresh()
+        if message:
+            self.toast(message)
 
     # ------------------------------------------------------------------
     # edits / removal
@@ -583,6 +820,50 @@ class MainWindow(Adw.ApplicationWindow):
         if self._detail_page is not None:
             self._detail_page.refresh()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
+            self._stats_page.refresh()
+
+    def on_library_reloaded(self) -> None:
+        """Refresh all runtime state and views after an import restored the DB."""
+        app = self.app
+        library = app.library
+        # The service reopens the same Library instance in place; keep other
+        # references in sync defensively if a caller replaced the instance.
+        launcher = getattr(app, "launcher", None)
+        if launcher is not None and getattr(launcher, "library", None) is not library:
+            launcher.library = library
+        auto_backup = getattr(self, "_auto_backup", None)
+        if auto_backup is not None and getattr(auto_backup, "library", None) is not library:
+            auto_backup.library = library
+
+        app.clear_image_caches()
+        app.apply_theme()
+        app.apply_motion()
+        client = getattr(app, "client", None)
+        if client is not None:
+            token = str(app.settings.get("vndb_token") or "")
+            if getattr(client, "token", None) != token:
+                client.token = token
+
+        if self._detail_page is not None:
+            game_id = self._detail_page_id
+            exists = game_id is not None and library.get_game(game_id) is not None
+            if exists:
+                self._detail_page.refresh()
+            else:
+                if self._nav.get_visible_page() is self._detail_page:
+                    self._nav.pop()
+                else:
+                    try:
+                        self._nav.remove(self._detail_page)
+                    except Exception:
+                        pass
+                self._detail_page = None
+                self._detail_page_id = None
+
+        self._library.refresh()
+        if self._brands_page is not None:
+            self._brands_page.refresh()
+        if self._stats_page is not None:
             self._stats_page.refresh()
 
     def confirm_remove(self, game: Game | None) -> None:

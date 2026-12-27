@@ -53,6 +53,12 @@ THEMES: tuple[tuple[str, str], ...] = (
     ("dark", "深色"),
 )
 
+# Save protection defaults. Kept here so the UI, services and README share one
+# source of truth instead of scattering magic numbers.
+SAVE_BACKUP_KEEP = 20
+AUTO_BACKUP_DEFAULT = True
+DEFAULT_WINE_PREFIX = "~/.wine"
+
 
 def data_dir() -> Path:
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -82,6 +88,15 @@ def screenshots_dir() -> Path:
 
 def db_path() -> Path:
     return data_dir() / "library.db"
+
+
+def save_backups_dir(game_id: int | None = None) -> Path:
+    """Directory holding save snapshot zips (optionally for one game)."""
+    path = data_dir() / "save_backups"
+    if game_id is not None:
+        path = path / str(int(game_id))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def vndb_cache_dir() -> Path:

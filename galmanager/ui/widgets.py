@@ -38,11 +38,15 @@ def run_async(
         try:
             result = func()
         except BaseException as exc:  # noqa: BLE001 - forwarded to the UI
+            # Bind the exception as a default argument: ``exc`` is cleared when
+            # the except block exits, before the idle callback runs.
+            error = exc
             if on_error is not None:
-                GLib.idle_add(lambda: (on_error(exc), False)[1])
+                GLib.idle_add(lambda err=error: (on_error(err), False)[1])
             return
         if on_done is not None:
-            GLib.idle_add(lambda: (on_done(result), False)[1])
+            done_result = result
+            GLib.idle_add(lambda value=done_result: (on_done(value), False)[1])
 
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()

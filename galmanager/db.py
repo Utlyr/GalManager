@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
-from .models import Collection, Game, Session
+from .config import AUTO_BACKUP_DEFAULT
+from .errors import ERR_DB_MIGRATION, GalManagerError
+from .models import Collection, Game, SavePath, SaveSnapshot, Session
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS games (
@@ -76,6 +79,45 @@ CREATE TABLE IF NOT EXISTS meta_cache (
 );
 """
 
+SAVE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS game_save_paths (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    label      TEXT    NOT NULL DEFAULT '',
+    path_type  TEXT    NOT NULL DEFAULT 'linux',
+    raw_path   TEXT    NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_save_paths_game
+    ON game_save_paths(game_id);
+
+CREATE TABLE IF NOT EXISTS save_snapshots (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id      INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    file_path    TEXT    NOT NULL,
+    trigger_type TEXT    NOT NULL DEFAULT 'manual',
+    created_at   INTEGER NOT NULL DEFAULT 0,
+    size_bytes   INTEGER NOT NULL DEFAULT 0,
+    file_count   INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT    NOT NULL DEFAULT '',
+    note         TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_save_snapshots_game
+    ON save_snapshots(game_id, created_at);
+
+CREATE TABLE IF NOT EXISTS game_save_settings (
+    game_id     INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    auto_backup INTEGER NOT NULL DEFAULT 1,
+    updated_at  INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+CREATE_SQL = CREATE_SQL + SAVE_SCHEMA_SQL
+
 GAME_COLUMNS = (
     "id, title, title_source, exe_path, work_dir, args, launch_mode, wine_binary, "
     "wine_prefix, locale, env_json, vndb_id, cover_path, meta_json, engine, "
@@ -92,17 +134,32 @@ class Library:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(str(self.path), check_same_thread=False, timeout=15)
         self._db.row_factory = sqlite3.Row
-        with self._lock:
-            self._db.execute("PRAGMA journal_mode=WAL")
-            self._db.execute("PRAGMA foreign_keys=ON")
-            self._db.execute("PRAGMA synchronous=NORMAL")
-            self._db.executescript(CREATE_SQL)
-            self._migrate()
-            self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-            self._db.commit()
+        try:
+            with self._lock:
+                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.execute("PRAGMA foreign_keys=ON")
+                self._db.execute("PRAGMA synchronous=NORMAL")
+                self._db.executescript(CREATE_SQL)
+                self._migrate()
+                self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                self._db.commit()
+        except sqlite3.Error as exc:
+            try:
+                self._db.close()
+            except sqlite3.Error:
+                pass
+            raise GalManagerError(
+                ERR_DB_MIGRATION,
+                f"数据库打开或迁移失败：{self.path}（{exc}）",
+                stage="db.migrate",
+                details={"path": str(self.path)},
+            ) from exc
 
     def _migrate(self) -> None:
         """Add columns introduced after the initial schema to old databases."""
+        # Newer tables are created with IF NOT EXISTS so older databases and
+        # repeated opens stay idempotent and never lose existing rows.
+        self._db.executescript(SAVE_SCHEMA_SQL)
         columns = {
             row["name"] for row in self._db.execute("PRAGMA table_info(games)").fetchall()
         }
@@ -173,6 +230,10 @@ class Library:
             game.collection_ids = collections.get(game.id, [])
         return games
 
+    def missing_games(self) -> list[Game]:
+        """Games whose executable path is missing or not a regular file."""
+        return [game for game in self.list_games() if game.is_missing]
+
     def get_game(self, game_id: int) -> Game | None:
         with self._lock:
             row = self._db.execute(
@@ -228,8 +289,38 @@ class Library:
 
     def delete_game(self, game_id: int) -> None:
         with self._lock:
+            rows = self._db.execute(
+                "SELECT file_path FROM save_snapshots WHERE game_id = ?", (game_id,)
+            ).fetchall()
+            snapshot_files = [str(row["file_path"]) for row in rows if row["file_path"]]
             self._db.execute("DELETE FROM games WHERE id = ?", (game_id,))
             self._db.commit()
+        self._cleanup_snapshot_files(int(game_id), snapshot_files)
+
+    def _cleanup_snapshot_files(self, game_id: int, file_paths: list[str]) -> None:
+        """Remove snapshot zip files after their rows were cascade-deleted."""
+        parents: set[Path] = set()
+        for raw in file_paths:
+            path = Path(raw)
+            parents.add(path.parent)
+            try:
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+            except OSError:
+                # Best effort: a stale file must not keep the game undeletable.
+                pass
+        default_dir = self.path.parent / "save_backups" / str(game_id)
+        if default_dir.is_dir():
+            shutil.rmtree(default_dir, ignore_errors=True)
+        for parent in parents:
+            if parent.is_dir() and parent.name == str(game_id):
+                if parent.parent.name == "save_backups":
+                    shutil.rmtree(parent, ignore_errors=True)
+                else:
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        pass
 
     def set_playtime(self, game_id: int, total_seconds: int) -> None:
         """Set a game's total playtime to an explicit value.
@@ -912,6 +1003,202 @@ class Library:
             self._db.commit()
 
     # ------------------------------------------------------------------
+    # save paths and per-game save settings
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_save_path(row: sqlite3.Row) -> SavePath:
+        return SavePath(
+            id=int(row["id"]),
+            game_id=int(row["game_id"]),
+            label=row["label"] or "",
+            path_type=row["path_type"] or "linux",
+            raw_path=row["raw_path"] or "",
+            enabled=bool(row["enabled"]),
+            created_at=int(row["created_at"] or 0),
+            updated_at=int(row["updated_at"] or 0),
+        )
+
+    def list_save_paths(self, game_id: int) -> list[SavePath]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, game_id, label, path_type, raw_path, enabled, "
+                "created_at, updated_at FROM game_save_paths "
+                "WHERE game_id = ? ORDER BY id ASC",
+                (game_id,),
+            ).fetchall()
+        return [self._row_to_save_path(row) for row in rows]
+
+    def get_save_path(self, path_id: int) -> SavePath | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id, game_id, label, path_type, raw_path, enabled, "
+                "created_at, updated_at FROM game_save_paths WHERE id = ?",
+                (path_id,),
+            ).fetchone()
+        return self._row_to_save_path(row) if row else None
+
+    def add_save_path(
+        self,
+        game_id: int,
+        label: str,
+        path_type: str,
+        raw_path: str,
+        enabled: bool = True,
+    ) -> int:
+        now = int(time.time())
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO game_save_paths "
+                "(game_id, label, path_type, raw_path, enabled, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    game_id,
+                    str(label or ""),
+                    str(path_type or "linux"),
+                    str(raw_path or ""),
+                    int(bool(enabled)),
+                    now,
+                    now,
+                ),
+            )
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def update_save_path(self, path_id: int, **fields) -> bool:
+        allowed = {"label", "path_type", "raw_path", "enabled"}
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        if not updates:
+            return self.get_save_path(path_id) is not None
+        if "enabled" in updates:
+            updates["enabled"] = int(bool(updates["enabled"]))
+        updates["updated_at"] = int(time.time())
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE game_save_paths SET {assignments} WHERE id = ?",
+                (*updates.values(), path_id),
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def delete_save_path(self, path_id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "DELETE FROM game_save_paths WHERE id = ?", (path_id,)
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def get_auto_backup(self, game_id: int) -> bool:
+        """Whether automatic save backup is enabled for a game (default on)."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT auto_backup FROM game_save_settings WHERE game_id = ?",
+                (game_id,),
+            ).fetchone()
+        if row is None:
+            return bool(AUTO_BACKUP_DEFAULT)
+        return bool(row["auto_backup"])
+
+    def set_auto_backup(self, game_id: int, enabled: bool) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO game_save_settings (game_id, auto_backup, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(game_id) DO UPDATE SET "
+                "auto_backup = excluded.auto_backup, updated_at = excluded.updated_at",
+                (game_id, int(bool(enabled)), int(time.time())),
+            )
+            self._db.commit()
+
+    # ------------------------------------------------------------------
+    # save snapshots
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_snapshot(row: sqlite3.Row) -> SaveSnapshot:
+        return SaveSnapshot(
+            id=int(row["id"]),
+            game_id=int(row["game_id"]),
+            file_path=row["file_path"] or "",
+            trigger_type=row["trigger_type"] or "manual",
+            created_at=int(row["created_at"] or 0),
+            size_bytes=int(row["size_bytes"] or 0),
+            file_count=int(row["file_count"] or 0),
+            content_hash=row["content_hash"] or "",
+            note=row["note"] or "",
+        )
+
+    def add_snapshot(
+        self,
+        game_id: int,
+        file_path: str,
+        trigger_type: str,
+        created_at: int,
+        size_bytes: int,
+        file_count: int,
+        content_hash: str,
+        note: str = "",
+    ) -> int:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO save_snapshots "
+                "(game_id, file_path, trigger_type, created_at, size_bytes, "
+                "file_count, content_hash, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    int(game_id),
+                    str(file_path or ""),
+                    str(trigger_type or "manual"),
+                    int(created_at or 0),
+                    int(size_bytes or 0),
+                    int(file_count or 0),
+                    str(content_hash or ""),
+                    str(note or ""),
+                ),
+            )
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def get_snapshot(self, snapshot_id: int) -> SaveSnapshot | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id, game_id, file_path, trigger_type, created_at, "
+                "size_bytes, file_count, content_hash, note "
+                "FROM save_snapshots WHERE id = ?",
+                (int(snapshot_id),),
+            ).fetchone()
+        return self._row_to_snapshot(row) if row else None
+
+    def list_snapshots(self, game_id: int) -> list[SaveSnapshot]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, game_id, file_path, trigger_type, created_at, "
+                "size_bytes, file_count, content_hash, note "
+                "FROM save_snapshots WHERE game_id = ? "
+                "ORDER BY created_at DESC, id DESC",
+                (int(game_id),),
+            ).fetchall()
+        return [self._row_to_snapshot(row) for row in rows]
+
+    def latest_snapshot(self, game_id: int) -> SaveSnapshot | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT id, game_id, file_path, trigger_type, created_at, "
+                "size_bytes, file_count, content_hash, note "
+                "FROM save_snapshots WHERE game_id = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (int(game_id),),
+            ).fetchone()
+        return self._row_to_snapshot(row) if row else None
+
+    def delete_snapshot(self, snapshot_id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "DELETE FROM save_snapshots WHERE id = ?", (int(snapshot_id),)
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
     # generic metadata cache
     # ------------------------------------------------------------------
     def cache_get(self, key: str, max_age: int) -> str | None:
@@ -933,6 +1220,15 @@ class Library:
                 (key, value, int(time.time())),
             )
             self._db.commit()
+
+    def reopen(self) -> None:
+        """Close and reopen the database connection (e.g. after restoring files)."""
+        with self._lock:
+            try:
+                self._db.close()
+            except sqlite3.Error:
+                pass
+        self.__init__(self.path)
 
     def close(self) -> None:
         with self._lock:

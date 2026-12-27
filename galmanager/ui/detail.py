@@ -19,6 +19,7 @@ from ..ymgal import (
 from .collections import GameCollectionsDialog
 from .edit_dialog import NoteEditorDialog, SessionEditDialog
 from .markdown_view import MarkdownView
+from .save_panel import SavePanel
 from .widgets import (
     AdaptiveImage,
     CoverImage,
@@ -72,6 +73,14 @@ class GameDetailPage(Adw.NavigationPage):
         self._hero_bg: CoverImage | None = None
         self._wide_layout = self._compute_wide_layout()
         self._resize_source: int | None = None
+        self._save_panel = SavePanel(
+            app,
+            game_id,
+            panel_factory=self._panel,
+            header_factory=self._panel_header,
+            on_changed=self._on_saves_changed,
+            is_alive=self._saves_alive,
+        )
         self.connect("map", self._on_page_map)
 
         # ---- header -------------------------------------------------------
@@ -97,6 +106,7 @@ class GameDetailPage(Adw.NavigationPage):
                 "open-menu-symbolic",
                 "更多操作",
                 [
+                    ("重新定位可执行文件", "document-open-symbolic", lambda: self.app.window.relocate_game(self._game)),
                     ("编辑信息", "document-edit-symbolic", lambda: self.app.window.show_edit_dialog(self._game)),
                     ("编辑备注", "accessories-text-editor-symbolic", lambda: self._open_note_dialog()),
                     ("管理合集", "folder-symbolic", lambda: self._open_collections_dialog()),
@@ -202,6 +212,34 @@ class GameDetailPage(Adw.NavigationPage):
             self._done_button.handler_unblock_by_func(self._on_completed_toggled)
         self._rebuild()
 
+    def refresh_soft(self) -> None:
+        """Reload data and rebuild without jumping the scroll position."""
+        game = self.app.library.get_game(self.game_id)
+        if game is None:
+            return
+        self._game = game
+        self._stats = self.app.library.game_stats(self.game_id)
+        self._sessions = self.app.library.sessions_for(
+            self.game_id,
+            limit=1000 if self._sessions_expanded else 12,
+        )
+        self.set_title(game.display_title)
+        self._rebuild_preserving_scroll()
+
+    def _saves_alive(self) -> bool:
+        return self.get_root() is not None
+
+    def _on_saves_changed(self, message: str | None = None) -> None:
+        if not self._saves_alive():
+            return
+        window = getattr(self.app, "window", None)
+        if window is not None and hasattr(window, "on_save_panel_changed"):
+            window.on_save_panel_changed(self.game_id, message=message)
+            return
+        if message and window is not None:
+            window.toast(message)
+        self.refresh_soft()
+
     def set_motion_level(self, level: str) -> None:
         self._motion_level = level if level in ("off", "subtle", "rich") else "off"
         if self._hero_bg is not None:
@@ -241,6 +279,7 @@ class GameDetailPage(Adw.NavigationPage):
             main_col.append(self._build_description(description))
 
         main_col.append(self._build_notes(game))
+        main_col.append(self._build_saves(game))
         main_col.append(self._build_characters(game))
 
         brand = self._build_brand(game)
@@ -488,6 +527,9 @@ class GameDetailPage(Adw.NavigationPage):
         if game.engine:
             chips_box.append(chip(f"引擎 {game.engine}"))
             has_chip = True
+        if game.is_missing:
+            chips_box.append(chip("⚠ 路径失效", "chip-warn"))
+            has_chip = True
         if not game.vndb_id:
             chips_box.append(chip("未匹配 VNDB", "chip-warn"))
             has_chip = True
@@ -532,8 +574,13 @@ class GameDetailPage(Adw.NavigationPage):
         if not self._wide_layout:
             info.append(self._build_compact_stats(stats))
 
+        if game.is_missing:
+            info.append(self._build_missing_warning(game))
+
         # preflight warnings
         warnings = self.app.launcher.preflight(game)
+        if game.is_missing:
+            warnings = [w for w in warnings if "可执行文件" not in w]
         if warnings:
             warn = label("⚠ " + "；".join(warnings), "warning-label", "small", wrap=True)
             info.append(warn)
@@ -549,6 +596,34 @@ class GameDetailPage(Adw.NavigationPage):
         if self._wide_layout:
             content.append(self._build_hero_stats(stats))
         return hero
+
+    def _build_missing_warning(self, game: Game) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box.add_css_class("missing-warning")
+        icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        icon.set_valign(Gtk.Align.CENTER)
+        box.append(icon)
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text_box.set_hexpand(True)
+        text_box.append(label("可执行文件不存在", "warning-label", wrap=True))
+        text_box.append(
+            label(
+                game.exe_path or "（未配置路径）",
+                "tiny",
+                "dim",
+                wrap=True,
+                selectable=True,
+            )
+        )
+        box.append(text_box)
+        relocate = Gtk.Button(label="重新定位")
+        relocate.add_css_class("pill")
+        relocate.set_valign(Gtk.Align.CENTER)
+        relocate.connect(
+            "clicked", lambda _b: self.app.window.relocate_game(self._game)
+        )
+        box.append(relocate)
+        return box
 
     def _build_compact_stats(self, stats: dict) -> Gtk.Widget:
         if stats["sessions"] or stats["seconds"] > 0:
@@ -749,6 +824,9 @@ class GameDetailPage(Adw.NavigationPage):
     def _on_toggle_description(self, _button) -> None:
         self._description_expanded = not self._description_expanded
         self._rebuild_preserving_scroll()
+
+    def _build_saves(self, game: Game) -> Gtk.Widget:
+        return self._save_panel.build(game)
 
     def _build_notes(self, game: Game) -> Gtk.Widget:
         panel = self._panel("peach")
@@ -1531,9 +1609,21 @@ class GameDetailPage(Adw.NavigationPage):
             "clicked",
             lambda _b: open_folder(game.work_dir or str(game.exe_path.rsplit("/", 1)[0])),
         )
+        exe_suffix = folder_button
+        if game.is_missing:
+            relocate_button = Gtk.Button.new_from_icon_name("document-open-symbolic")
+            relocate_button.set_tooltip_text("重新定位可执行文件")
+            relocate_button.add_css_class("flat")
+            relocate_button.set_valign(Gtk.Align.CENTER)
+            relocate_button.connect(
+                "clicked", lambda _b: self.app.window.relocate_game(self._game)
+            )
+            exe_suffix = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            exe_suffix.append(relocate_button)
+            exe_suffix.append(folder_button)
         panel.append(
             self._detail_info_row(
-                "可执行文件", game.exe_path, mono=True, suffix=folder_button
+                "可执行文件", game.exe_path, mono=True, suffix=exe_suffix
             )
         )
 

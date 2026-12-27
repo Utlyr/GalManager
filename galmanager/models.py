@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -54,6 +55,24 @@ class Game:
             return data if isinstance(data, dict) else {}
         except ValueError:
             return {}
+
+    @property
+    def exe_exists(self) -> bool:
+        raw = str(self.exe_path or "")
+        if not raw.strip():
+            return False
+        path = os.path.normpath(os.path.abspath(os.path.expanduser(raw)))
+        return os.path.isfile(path)
+
+    @property
+    def is_missing(self) -> bool:
+        """Whether the executable is missing or is not a regular file."""
+        return not self.exe_exists
+
+    @property
+    def exe_missing(self) -> bool:
+        """Read-only alias for :attr:`is_missing`."""
+        return self.is_missing
 
     @property
     def display_title(self) -> str:
@@ -115,6 +134,31 @@ class Collection:
     name: str = ""
     created_at: int = 0
     game_count: int = 0
+
+
+@dataclass
+class SavePath:
+    id: int = 0
+    game_id: int = 0
+    label: str = ""
+    path_type: str = "linux"
+    raw_path: str = ""
+    enabled: bool = True
+    created_at: int = 0
+    updated_at: int = 0
+
+
+@dataclass
+class SaveSnapshot:
+    id: int = 0
+    game_id: int = 0
+    file_path: str = ""
+    trigger_type: str = "manual"
+    created_at: int = 0
+    size_bytes: int = 0
+    file_count: int = 0
+    content_hash: str = ""
+    note: str = ""
 
 
 def _stem(path: str) -> str:

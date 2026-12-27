@@ -151,6 +151,7 @@ class LibraryPage(Adw.NavigationPage):
         menu_button.set_tooltip_text("主菜单")
         menu = Gio.Menu()
         menu.append("设置", "win.preferences")
+        menu.append("检查失效路径", "win.check-missing-paths")
         menu.append("刷新封面", "win.refresh-covers")
         menu.append("关于 GalManager", "win.about")
         menu_button.set_menu_model(menu)
@@ -715,6 +716,9 @@ class LibraryPage(Adw.NavigationPage):
         self._filter_dock.set_visible(has_games)
         self._overview.set_visible(has_games)
         self._rebuild_cards()
+        window = getattr(self.app, "window", None)
+        if window is not None and hasattr(window, "on_library_refreshed"):
+            window.on_library_refreshed()
 
     def _filtered_sorted(self) -> list[Game]:
         games = self._games

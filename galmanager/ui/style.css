@@ -263,6 +263,24 @@ button.card-play image {
   background-color: alpha(#2ec27e, 0.92);
   color: #ffffff;
 }
+.badge-missing {
+  background-color: alpha(#e5484d, 0.94);
+  color: #ffffff;
+  box-shadow: 0 4px 14px alpha(#e5484d, 0.42);
+}
+.game-card.missing-path .card-surface {
+  outline: 2px solid alpha(#e5484d, 0.78);
+  outline-offset: -2px;
+}
+.missing-warning {
+  background-color: alpha(#f6b73c, 0.16);
+  border: 1px solid alpha(#f6b73c, 0.46);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.missing-warning image {
+  color: #d99400;
+}
 
 .chip {
   background-color: alpha(currentColor, 0.08);
