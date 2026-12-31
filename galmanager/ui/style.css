@@ -1201,3 +1201,183 @@ window.motion-subtle .gm-page-enter-active {
 window.motion-off * {
   transition: none;
 }
+
+/* ---- annual report page --------------------------------------------- */
+.annual-hero {
+  border-radius: 22px;
+  padding: 22px 26px;
+  border: 1px solid alpha(#ff8fab, 0.22);
+  background-image: linear-gradient(
+    125deg,
+    alpha(#ff8fab, 0.22),
+    alpha(#b8a1ff, 0.16) 48%,
+    alpha(#7bd8c0, 0.14) 100%
+  );
+}
+.annual-eyebrow {
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: @gm_rose;
+}
+.annual-hero-title {
+  font-size: 1.75em;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.annual-hero-subtitle {
+  color: alpha(currentColor, 0.68);
+}
+.annual-empty-note {
+  border-radius: 12px;
+  padding: 10px 12px;
+  background-color: alpha(currentColor, 0.05);
+  border: 1px solid alpha(#ff8fab, 0.18);
+}
+.annual-panel {
+  border-radius: 18px;
+  padding: 16px 18px;
+  border: 1px solid alpha(currentColor, 0.08);
+  background-color: alpha(currentColor, 0.032);
+}
+.annual-tile {
+  border-radius: 14px;
+  padding: 12px 12px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.035);
+}
+.annual-tile.tone-pink {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ff8fab, 0.22),
+    alpha(#ffc2d4, 0.08)
+  );
+}
+.annual-tile.tone-lilac {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#b8a1ff, 0.20),
+    alpha(#d9c6ff, 0.08)
+  );
+}
+.annual-tile.tone-mint {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#7bd8c0, 0.20),
+    alpha(#c5f2e7, 0.08)
+  );
+}
+.annual-tile.tone-peach {
+  background-image: linear-gradient(
+    135deg,
+    alpha(#ffb38a, 0.20),
+    alpha(#ffd8bf, 0.08)
+  );
+}
+.annual-tile-value {
+  font-size: 1.18em;
+  font-weight: 800;
+}
+.annual-tile-label {
+  font-size: 0.78em;
+  color: alpha(currentColor, 0.62);
+}
+.annual-subheading {
+  font-weight: 700;
+  font-size: 0.94em;
+  margin-top: 4px;
+}
+.annual-empty {
+  padding: 10px 2px;
+}
+.annual-bar {
+  min-height: 7px;
+}
+.annual-bar > trough {
+  min-height: 7px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.09);
+  border: none;
+}
+.annual-bar > trough > progress {
+  min-height: 7px;
+  border-radius: 999px;
+  background-image: linear-gradient(
+    90deg,
+    alpha(#b8a1ff, 0.85),
+    alpha(#ff8fab, 0.85)
+  );
+}
+.annual-bar.annual-bar-lavender > trough > progress {
+  background-image: linear-gradient(
+    90deg,
+    alpha(#b8a1ff, 0.85),
+    alpha(#d9c6ff, 0.75)
+  );
+}
+.annual-bar.annual-bar-mint > trough > progress {
+  background-image: linear-gradient(
+    90deg,
+    alpha(#7bd8c0, 0.85),
+    alpha(#b8a1ff, 0.75)
+  );
+}
+.annual-bar.annual-bar-peach > trough > progress {
+  background-image: linear-gradient(
+    90deg,
+    alpha(#ffb38a, 0.85),
+    alpha(#ff8fab, 0.75)
+  );
+}
+.annual-bar.annual-bar-top > trough > progress {
+  background-image: linear-gradient(90deg, #ff8fab, #e85d8a);
+}
+.annual-swatch {
+  min-width: 12px;
+  min-height: 10px;
+  border-radius: 3px;
+}
+.annual-swatch-0 {
+  background-color: alpha(currentColor, 0.10);
+}
+.annual-swatch-1 {
+  background-color: alpha(#ff8fab, 0.40);
+}
+.annual-swatch-2 {
+  background-color: alpha(#ff8fab, 0.62);
+}
+.annual-swatch-3 {
+  background-color: alpha(#e85d8a, 0.78);
+}
+.annual-swatch-4 {
+  background-color: alpha(#e85d8a, 0.98);
+}
+.annual-rank-row {
+  padding: 8px 8px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+}
+.annual-rank-row:hover {
+  background-color: alpha(currentColor, 0.045);
+  border-color: alpha(#ff8fab, 0.18);
+}
+.annual-rank-index {
+  font-weight: 800;
+  font-size: 1.0em;
+  min-width: 22px;
+  color: alpha(currentColor, 0.55);
+}
+.annual-best-tile {
+  border-radius: 14px;
+  padding: 10px 12px;
+  border: 1px solid alpha(currentColor, 0.07);
+  background-color: alpha(currentColor, 0.03);
+}
+.annual-best-title {
+  font-weight: 700;
+}
+.annual-completed-row {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background-color: alpha(#7bd8c0, 0.08);
+}

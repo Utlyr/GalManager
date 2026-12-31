@@ -35,6 +35,43 @@ OVERVIEW_TILES: list[tuple[str, str, str, str]] = [
 
 WHEEL_STEP_PX = 120.0
 
+ANNUAL_NAV_ICONS: tuple[str, ...] = (
+    "x-office-calendar-symbolic",
+    "view-list-symbolic",
+)
+NAV_ICON_FALLBACK = "view-list-symbolic"
+
+
+def _icon_available(name: str) -> bool:
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+        return bool(Gtk.IconTheme.get_for_display(display).has_icon(name))
+    except Exception:
+        return False
+
+
+def resolve_symbolic_icon(
+    candidates,
+    fallback: str = NAV_ICON_FALLBACK,
+    has_icon=None,
+) -> str:
+    """Pick the first installed symbolic icon; degrade to a stable fallback."""
+    fallback = str(fallback or "").strip() or NAV_ICON_FALLBACK
+    if has_icon is None:
+        has_icon = _icon_available
+    for name in candidates or ():
+        name = str(name or "").strip()
+        if not name:
+            continue
+        try:
+            if has_icon(name):
+                return name
+        except Exception:
+            continue
+    return fallback
+
 SIDEBAR_DEFAULT_WIDTH = 200
 SIDEBAR_MIN_WIDTH = 160
 SIDEBAR_MAX_WIDTH = 420
@@ -385,6 +422,12 @@ class LibraryPage(Adw.NavigationPage):
         stats_button = self._make_nav_button("游玩统计", "view-list-symbolic")
         stats_button.connect("clicked", lambda _b: self.app.window.show_stats())
         extra_box.append(stats_button)
+        annual_button = self._make_nav_button(
+            "年度报告",
+            resolve_symbolic_icon(ANNUAL_NAV_ICONS),
+        )
+        annual_button.connect("clicked", lambda _b: self.app.window.show_annual_report())
+        extra_box.append(annual_button)
         prefs_button = self._make_nav_button("设置", "preferences-system-symbolic")
         prefs_button.connect("clicked", lambda _b: self.app.window.show_preferences())
         extra_box.append(prefs_button)

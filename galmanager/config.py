@@ -33,6 +33,8 @@ DEFAULTS = {
     "ai_model": "gpt-4o-mini",
     "ai_api_key": "",
     "ai_roast": None,
+    # AI annual reports cached per year: {"2026": {"text", "model", "ts", ...}}.
+    "annual_ai_summaries": {},
     # PotatoVN import
     "potatovn_db_path": "",
     # UI

@@ -886,6 +886,81 @@ class Library:
         }
 
     # ------------------------------------------------------------------
+    # annual report read-only queries
+    # ------------------------------------------------------------------
+    def annual_sessions(self, start_ts: int, end_ts: int) -> list[dict]:
+        """Ended sessions whose started_at falls in [start_ts, end_ts)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, game_id, started_at, ended_at, duration, source "
+                "FROM sessions WHERE ended_at IS NOT NULL "
+                "AND started_at >= ? AND started_at < ? "
+                "ORDER BY started_at ASC, id ASC",
+                (int(start_ts), int(end_ts)),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "game_id": int(row["game_id"]),
+                "started_at": int(row["started_at"] or 0),
+                "ended_at": int(row["ended_at"] or 0),
+                "duration": int(row["duration"] or 0),
+                "source": row["source"] or "local",
+            }
+            for row in rows
+        ]
+
+    def annual_games(self) -> list[dict]:
+        """Public game metadata needed for annual aggregation (no notes/paths)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, cover_path, meta_json, favorite, completed, "
+                "completed_at, added_at FROM games"
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "title": row["title"] or "",
+                "cover_path": row["cover_path"] or "",
+                "meta_json": row["meta_json"] or "{}",
+                "favorite": bool(row["favorite"]),
+                "completed": bool(row["completed"]),
+                "completed_at": int(row["completed_at"] or 0),
+                "added_at": int(row["added_at"] or 0),
+            }
+            for row in rows
+        ]
+
+    def annual_year_sources(self) -> dict:
+        """Timestamps that can contribute a year to the available year list."""
+        with self._lock:
+            started = [
+                int(row["started_at"])
+                for row in self._db.execute(
+                    "SELECT DISTINCT started_at FROM sessions "
+                    "WHERE ended_at IS NOT NULL AND started_at > 0"
+                )
+            ]
+            completed = [
+                int(row["completed_at"])
+                for row in self._db.execute(
+                    "SELECT DISTINCT completed_at FROM games "
+                    "WHERE completed_at > 0"
+                )
+            ]
+            added = [
+                int(row["added_at"])
+                for row in self._db.execute(
+                    "SELECT DISTINCT added_at FROM games WHERE added_at > 0"
+                )
+            ]
+        return {
+            "session_starts": started,
+            "completed_ats": completed,
+            "added_ats": added,
+        }
+
+    # ------------------------------------------------------------------
     # collections
     # ------------------------------------------------------------------
     def list_collections(self) -> list[Collection]:

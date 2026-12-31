@@ -23,6 +23,7 @@ from ..save_auto import PHASE_AFTER, PHASE_BEFORE, AutoBackupManager
 from ..service import preferred_title
 from ..ymgal import merge_ymgal_into_meta
 from .add_dialog import AddGameDialog
+from .annual_report import AnnualReportPage
 from .brands import BrandGamesPage, BrandsPage
 from .detail import GameDetailPage
 from .edit_dialog import EditGameDialog, NoteEditorDialog, PlaytimeDialog
@@ -89,6 +90,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._detail_page: GameDetailPage | None = None
         self._stats_page: StatsPage | None = None
         self._brands_page: BrandsPage | None = None
+        self._annual_page: AnnualReportPage | None = None
         self._detail_page_id: int | None = None
         self._known_missing_ids: set[int] = set()
         self._suppress_missing_check = False
@@ -254,11 +256,28 @@ class MainWindow(Adw.ApplicationWindow):
         self._nav.push(page)
         animate_page_enter(page.get_child(), self._motion_level)
 
+    def show_annual_report(self) -> None:
+        if self._annual_page is None:
+            self._annual_page = AnnualReportPage(self.app)
+            self._nav.add(self._annual_page)
+        self._annual_page.refresh()
+        self._nav.push_by_tag("annual")
+        animate_page_enter(self._annual_page.get_child(), self._motion_level)
+
     def _on_nav_popped(self, _nav, page) -> None:
         if page is self._stats_page:
             self._stats_page = None
         elif page is self._brands_page:
             self._brands_page = None
+        elif page is self._annual_page:
+            # Adw.NavigationView keeps tagged pages after pop; removing the
+            # popped instance avoids duplicate-tag conflicts when re-entering.
+            if _nav is not None:
+                try:
+                    _nav.remove(page)
+                except Exception:
+                    pass
+            self._annual_page = None
         elif page is self._detail_page:
             self._detail_page = None
             self._detail_page_id = None
@@ -266,6 +285,16 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_brands_if_visible(self) -> None:
         if self._brands_page is not None and self._nav.get_visible_page() is self._brands_page:
             self._brands_page.refresh()
+
+    def _refresh_annual_if_visible(self) -> None:
+        annual_page = getattr(self, "_annual_page", None)
+        nav = getattr(self, "_nav", None)
+        if (
+            annual_page is not None
+            and nav is not None
+            and nav.get_visible_page() is annual_page
+        ):
+            annual_page.refresh()
 
     def _visible_detail(self) -> GameDetailPage | None:
         page = self._nav.get_visible_page()
@@ -723,6 +752,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._detail_page.refresh()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
             self._stats_page.refresh()
+        self._refresh_annual_if_visible()
         self._refresh_brands_if_visible()
         if game is not None:
             if exit_code not in (0, None):
@@ -764,6 +794,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._detail_page.refresh_soft()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
             self._stats_page.refresh()
+        self._refresh_annual_if_visible()
         if message:
             self.toast(message)
 
@@ -821,6 +852,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._detail_page.refresh()
         if self._stats_page is not None and self._nav.get_visible_page() is self._stats_page:
             self._stats_page.refresh()
+        self._refresh_annual_if_visible()
 
     def on_library_reloaded(self) -> None:
         """Refresh all runtime state and views after an import restored the DB."""
@@ -865,6 +897,9 @@ class MainWindow(Adw.ApplicationWindow):
             self._brands_page.refresh()
         if self._stats_page is not None:
             self._stats_page.refresh()
+        annual_page = getattr(self, "_annual_page", None)
+        if annual_page is not None:
+            annual_page.refresh()
 
     def confirm_remove(self, game: Game | None) -> None:
         if game is None:
